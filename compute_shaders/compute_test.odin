@@ -1334,3 +1334,85 @@ test_device_decode_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+// A sequence one token at a time through the block with a cache equals the causal block over the whole sequence, row by row.
+@(test)
+test_device_token_block_matches_the_causal_transformer :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: TokenKernel
+    testing.expect(t, TokenKernelInit(&d, &k))
+    defer TokenKernelFinit(&k)
+    Case :: struct { heads, dim, ff, tokens, capacity: int }
+    for cs in ([]Case{{2, 4, 16, 6, 8}, {4, 16, 64, 20, 32}, {3, 8, 48, 33, 40}}) {
+        model := cs.heads * cs.dim
+        s: u32 = u32(model * 17 + cs.ff + cs.tokens) + 88172645
+        fill := proc(s: ^u32, n: int, scale, offset: f32) -> []f32 {
+            h := make([]f32, n)
+            for &e in h { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; e = (f32(s^ % 2001) / 1000 - 1) * scale + offset }
+            return h
+        }
+        host := TransformerHost{
+            ln1_gamma = fill(&s, model, 0.2, 1), ln1_beta = fill(&s, model, 0.1, 0),
+            wq = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0), wk = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0), wv = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0),
+            wo = fill(&s, model * model, 0.5 / f32(model) * 4, 0), bo = fill(&s, model, 0.1, 0),
+            ln2_gamma = fill(&s, model, 0.2, 1), ln2_beta = fill(&s, model, 0.1, 0),
+            w1 = fill(&s, model * cs.ff, 0.5 / f32(model) * 4, 0), b1 = fill(&s, cs.ff, 0.1, 0),
+            w2 = fill(&s, cs.ff * model, 0.5 / f32(cs.ff) * 4, 0), b2 = fill(&s, model, 0.1, 0),
+        }
+        wqkv := make([]f32, model * 3 * model)
+        TokenPackWeights(host.wq, host.wk, host.wv, wqkv, cs.heads, cs.dim)
+        up := proc(d: ^Device, h: []f32) -> Buffer {
+            b, _ := BufferInit(d, u64(len(h)) * 4)
+            BufferWriteSlice(d, b, 0, h)
+            return b
+        }
+        w := TokenWeights{
+            ln1_gamma = up(&d, host.ln1_gamma), ln1_beta = up(&d, host.ln1_beta), wqkv = up(&d, wqkv), wo = up(&d, host.wo), bo = up(&d, host.bo),
+            ln2_gamma = up(&d, host.ln2_gamma), ln2_beta = up(&d, host.ln2_beta), w1 = up(&d, host.w1), b1 = up(&d, host.b1), w2 = up(&d, host.w2), b2 = up(&d, host.b2),
+        }
+        xs := fill(&s, cs.tokens * model, 2, 0.5)
+        want := make([]f32, cs.tokens * model)
+        TransformerCpu(host, xs, want, cs.heads, cs.dim, cs.ff, cs.tokens, true)
+        x, _ := BufferInit(&d, u64(model) * 4)
+        y, _ := BufferInit(&d, u64(model) * 4)
+        tb: TokenBlock
+        testing.expect(t, TokenInit(&d, &tb, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.capacity))
+        steps: [TOKEN_STEPS]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, TokenAdd(&g, tb))
+        ring: Ring
+        slots: [1]Slot
+        testing.expect(t, RingInit(&d, &ring, slots[:], u64(model) * 4))
+        worst: f32
+        for pos in 0 ..< cs.tokens {
+            BufferWriteSlice(&d, x, 0, xs[pos * model:(pos + 1) * model])
+            TokenSetPosition(&d, tb, pos)
+            _, submitted := RingSubmit(&ring, g, y, u64(model) * 4)
+            testing.expect(t, submitted)
+            slot, ready := RingPoll(&ring, true)
+            testing.expect(t, ready)
+            got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:model]
+            for i in 0 ..< model { worst = max(worst, abs(got[i] - want[pos * model + i])) }
+            RingRelease(&ring, slot)
+        }
+        testing.expectf(t, worst <= 1e-3, "%d heads x %d, ff %d, %d tokens: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, worst)
+        RingFinit(&ring)
+        TokenFinit(&tb)
+        BufferFinit(&x); BufferFinit(&y)
+        wbufs := [11]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}
+        for b in wbufs { BufferFinit(b) }
+        delete(wqkv); delete(xs); delete(want)
+        hs := [13][]f32{host.ln1_gamma, host.ln1_beta, host.wq, host.wk, host.wv, host.wo, host.bo, host.ln2_gamma, host.ln2_beta, host.w1, host.b1, host.w2, host.b2}
+        for h in hs { delete(h) }
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
