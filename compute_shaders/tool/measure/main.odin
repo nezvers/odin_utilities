@@ -351,7 +351,7 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
     assert(compute.GemvKernelInit(d, &gk) && compute.MatmulKernelInit(d, &mk))
     defer { compute.GemvKernelFinit(&gk); compute.MatmulKernelFinit(&mk) }
     Shape :: struct { m, n, k: int }
-    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}, {1, 64, 64}, {1, 128, 128}, {1, 8192, 1024}}
+    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}, {1, 64, 64}, {1, 128, 128}, {1, 8192, 1024}, {16, 1024, 1024}, {32, 1024, 1024}, {16, 4096, 4096}, {32, 4096, 4096}}
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for sh in shapes {
