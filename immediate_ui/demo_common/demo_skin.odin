@@ -4,6 +4,7 @@ package demo_common
 
 // A skin with fonts (immediate_ui/default_style/skin.odin): the script names a font file for the regular and the strong face, reads the files and tells the kit to draw in them, then names none and the built in
 // fonts come back. The pictures are the same page in both looks. The line in Thai and Georgian is in no built in font: a skin that names a fallback font shows it (`skin_fallback`).
+// A skin with a `scale` line makes text, controls and spacing bigger together (`skin_scaled`).
 
 import ui ".."
 import ui_default "../default_style"
@@ -29,6 +30,7 @@ State :: struct {
     on: bool,
     width_before: f32,      // of a Thai word in the built in font (its missing glyphs)
     scripts: bool,          // the page with the other scripts
+    target: kit.Vec2,       // where the script clicks
 }
 
 // Inter has neither script, pixellocale has both
@@ -112,6 +114,28 @@ script: []kit.Step = {
         use()
         return state.bytes[.REGULAR] == nil && state.bytes[.STRONG] == nil
     }, "no file and a missing file: the built in fonts"),
+    kit.Wait(4),
+    // a size: one line of a style, the page is a quarter bigger and is clicked where it is drawn
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        applied, _ := ui_default.ThemeParse("scale = 1.25", &state.app.painter.theme)
+        return applied == 1
+    }, "the scale was read from the text of a style"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // a point near the bottom of the toggle as it is drawn: without the scale it would be below the toggle, and the click would miss
+        c: ^ui.Context = &state.app.ctx
+        rect, found := ui.UiElementRect(c, ui.UiIdPath("skin", "Notifications"))
+        state.target = {rect.x + 10, rect.y + rect.w - 2} * 1.25
+        return found && state.on && state.target.y > rect.y + rect.w && abs(c.screen.x * 1.25 - ctx.screen.x) < 0.5
+    }, "the layout is in logical units"),
+    kit.Capture("skin_scaled"),
+    kit.Wait(2),
+    kit.ClickAt(&state.target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.app.painter.theme.scale = 1
+        return !state.on
+    }, "the toggle is clicked where it is drawn"),
     kit.Wait(4),
     // another script: the characters the faces lack come from the fallback font, in a label, a title and a button, and the boxes are as wide as the text
     kit.Check(proc(ctx: ^kit.Context) -> bool {

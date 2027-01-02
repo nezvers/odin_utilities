@@ -72,3 +72,39 @@ test_a_folder_of_styles_lists_saves_loads_and_deletes :: proc(t: ^testing.T) {
     testing.expect_value(t, names.count, 1)
     testing.expect(t, StyleNameValid("A-b_c 1") && !StyleNameValid("a.b") && !StyleNameValid("a "))
 }
+
+// One number of a style file makes the whole ui bigger; without it everything is as it was
+@(test)
+test_the_scale_of_a_theme_multiplies_the_one_of_the_painter :: proc(t: ^testing.T) {
+    painter: Painter
+    painter.theme = THEME_DARK
+    testing.expect_value(t, PainterScale(&painter), 1)
+    applied, _ := ThemeParse("accent = #ff0000\n", &painter.theme)          // a file from before there was a scale
+    testing.expect(t, applied == 1 && PainterScale(&painter) == 1)
+    ThemeParse("scale = 1.25\n", &painter.theme)
+    testing.expect_value(t, PainterScale(&painter), 1.25)
+    painter.scale = 2
+    testing.expect_value(t, PainterScale(&painter), 2.5)
+    painter.offset = {10, 0}
+    testing.expect_value(t, PaintRect(&painter, {4, 8, 20, 40}), ui.Rect{20, 20, 50, 100})
+    // a zoomed container: the scale is in it once, and the painter is as it was behind it
+    style: ui.Style = StyleMake()
+    ctx: ^ui.Context = new(ui.Context)           // too big for the stack
+    defer free(ctx)
+    ctx.style, ctx.user = &style, &painter
+    Zoom(ctx, {4, 8}, 2, true)
+    testing.expect_value(t, PainterScale(&painter), 5)
+    testing.expect_value(t, PaintPoint(&painter, {4, 8}), ui.Vec2{20, 20})
+    Zoom(ctx, {4, 8}, 2, false)
+    testing.expect_value(t, PainterScale(&painter), 2.5)
+    // numbers that are none of a scale
+    painter.scale = 1
+    for wrong in ([2]f32{0, -3}) {
+        painter.theme.scale = wrong
+        testing.expect_value(t, PainterScale(&painter), 1)
+    }
+    painter.theme.scale = 1000
+    testing.expect_value(t, PainterScale(&painter), THEME_SCALE_MAX)
+    painter.theme.scale = 0.001
+    testing.expect_value(t, PainterScale(&painter), THEME_SCALE_MIN)
+}
