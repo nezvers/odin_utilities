@@ -26,6 +26,8 @@ GemvKernel :: struct {
     half:    Kernel, // the wide kernel over half precision weights
     wide:    Kernel, // the same bindings, a thread owns four neighbouring columns and reads the weights as vec4 (n a multiple of 4)
     reduce:  Kernel, // partial (read), bias (read), y (read_write), params (read)
+    wide4:   Kernel, // `wide` and `half` for k a multiple of 4: x is read as vec4 (four k of a row in one load, a third of the load instructions)
+    half4:   Kernel,
     rows:    int,    // rows a workgroup of the vec4 and half kernels carries in registers (a multiple of 4)
 }
 
@@ -36,8 +38,10 @@ GemvKernelInit :: proc(d: ^Device, k: ^GemvKernel, rows: int = GEMV_ROWS_GROUP) 
     if !KernelInit(d, &k.partial, GEMV_WGSL, "partial_main", {.Read, .Read, .Read_Write, .Read}) { return false }
     if !KernelInit(d, &k.reduce, GEMV_WGSL, "reduce_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     k.rows = rows
-    if !KernelInit(d, &k.wide, gemvWideSource(rows, false), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
-    if !KernelInit(d, &k.half, gemvWideSource(rows, true), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.wide, gemvWideSource(rows, false, false), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.half, gemvWideSource(rows, true, false), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.wide4, gemvWideSource(rows, false, true), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.half4, gemvWideSource(rows, true, true), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     return true
 }
 
@@ -45,6 +49,8 @@ GemvKernelFinit :: proc(k: ^GemvKernel) {
     KernelFinit(&k.partial)
     KernelFinit(&k.wide)
     KernelFinit(&k.half)
+    KernelFinit(&k.wide4)
+    KernelFinit(&k.half4)
     KernelFinit(&k.reduce)
 }
 
@@ -74,7 +80,7 @@ GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m,
     groups := (m + rows - 1) / rows
     columns := (vec4 ? (n / 4 + 31) / 32 : (n + 31) / 32) * groups
     want := clamp((GEMV_TARGET_WORKGROUPS + columns - 1) / columns, 1, max((kk + 63) / 64, 1))
-    chunk := (kk + want - 1) / want
+    chunk := ((kk + want - 1) / want + 15) / 16 * 16 // a multiple of 16: the vec4 kernels read four k at a time, four slices
     chunks := (kk + chunk - 1) / chunk
     assert(u32(columns) <= d.caps.max_workgroups && u32(chunks) <= d.caps.max_workgroups)
     gv^ = {}
@@ -85,7 +91,7 @@ GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m,
     if !ok { GemvFinit(gv); return false }
     words := [8]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(chunk), u32(chunks), u32(groups)}
     BufferWriteSlice(d, gv.params, 0, words[:])
-    if !StepInit(d, &gv.steps[0], path == .Half ? k.half : vec4 ? k.wide : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
+    if !StepInit(d, &gv.steps[0], path == .Half ? (kk % 4 == 0 ? k.half4 : k.half) : vec4 ? (kk % 4 == 0 ? k.wide4 : k.wide) : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
     if !StepInit(d, &gv.steps[1], k.reduce, {gv.partial, bias, y, gv.params}, u32((m * n + 63) / 64)) { GemvFinit(gv); return false }
     return true
 }
@@ -183,15 +189,20 @@ fn wload(i: u32) -> vec4<f32> { let w = b[i]; return vec4<f32>(unpack2x16float(w
 // The vec4 kernel for `rows` rows a workgroup (a multiple of 4), written out: the accumulators are named variables (an array of them cost 10x).
 // `half`: the weights are packed halves. The text is built by hand, not with a format string: WGSL has its own `%`.
 @(private)
-gemvWideSource :: proc(rows: int, half: bool) -> string {
+gemvWideSource :: proc(rows: int, half: bool, x4: bool) -> string {
     b: strings.Builder
     strings.builder_init(&b, context.temp_allocator)
     number :: proc(i: int) -> string { return fmt.tprintf("%d", i) }
-    strings.write_string(&b, GEMV_WIDE_HEAD)
+    if x4 {
+        vec_head, _ := strings.replace_all(GEMV_WIDE_HEAD, "var<storage, read> a: array<f32>;", "var<storage, read> a: array<vec4<f32>>;", context.temp_allocator)
+        strings.write_string(&b, vec_head)
+    } else {
+        strings.write_string(&b, GEMV_WIDE_HEAD)
+    }
     strings.write_string(&b, half ? GEMV_LOAD_F16 : GEMV_LOAD_F32)
     head, _ := strings.replace_all(`
 var<workgroup> red: array<vec4<f32>, 512>;
-fn xrow(r: u32, kk: u32) -> f32 { return a[r * p.k + kk]; }
+XROW
 @compute @workgroup_size(32, 4)
 fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let n4 = p.n / 4u;
@@ -201,20 +212,40 @@ fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup
     let begin = wid.y * p.chunk;
     let end = min(begin + p.chunk, p.k);
 `, "ROWS", number(rows), context.temp_allocator)
+    head, _ = strings.replace_all(head, "XROW", x4 ? "" : "fn xrow(r: u32, kk: u32) -> f32 { return a[r * p.k + kk]; }", context.temp_allocator)
     strings.write_string(&b, head)
     for r in 0 ..< rows {
         strings.write_string(&b, "    var r")
         strings.write_string(&b, number(r))
         strings.write_string(&b, " = vec4<f32>(0.0);\n")
     }
-    strings.write_string(&b, `    if (c4 < n4) {
+    if x4 {
+        // Every thread takes four neighbouring k of each group of 16 (its slice of four), the x of a row as one vec4: chunk and k are multiples of 4.
+        strings.write_string(&b, `    if (c4 < n4) {
+        let k4 = p.k / 4u;
+        for (var kk = begin + 4u * lid.y; kk < end; kk += 16u) {
+            let w0 = wload(kk * n4 + c4);
+            let w1 = wload((kk + 1u) * n4 + c4);
+            let w2 = wload((kk + 2u) * n4 + c4);
+            let w3 = wload((kk + 3u) * n4 + c4);
+            let g = kk / 4u;
+            let x0 = a[rb * k4 + g];
+            r0 += x0.x * w0 + x0.y * w1 + x0.z * w2 + x0.w * w3;
+`)
+        for r in 1 ..< rows {
+            n := number(r)
+            strings.write_string(&b, strings.concatenate({"            if (nr > ", n, "u) { let xv = a[(rb + ", n, "u) * k4 + g]; r", n, " += xv.x * w0 + xv.y * w1 + xv.z * w2 + xv.w * w3; }\n"}, context.temp_allocator))
+        }
+    } else {
+        strings.write_string(&b, `    if (c4 < n4) {
         for (var kk = begin + lid.y; kk < end; kk += 4u) {
             let wv = wload(kk * n4 + c4);
             r0 += xrow(rb, kk) * wv;
 `)
-    for r in 1 ..< rows {
-        n := number(r)
-        strings.write_string(&b, strings.concatenate({"            if (nr > ", n, "u) { r", n, " += xrow(rb + ", n, "u, kk) * wv; }\n"}, context.temp_allocator))
+        for r in 1 ..< rows {
+            n := number(r)
+            strings.write_string(&b, strings.concatenate({"            if (nr > ", n, "u) { r", n, " += xrow(rb + ", n, "u, kk) * wv; }\n"}, context.temp_allocator))
+        }
     }
     strings.write_string(&b, strings.concatenate({`        }
     }
