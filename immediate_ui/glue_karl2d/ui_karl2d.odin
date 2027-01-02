@@ -74,7 +74,7 @@ FontsLoad :: proc(fonts: ^Fonts, skin: ^ui_default.SkinFontBytes = nil) -> bool 
             }
         }
         fonts.faces[face] = karl2d.FONT_DEFAULT
-        if face == .FALLBACK { continue }           // there is no built in one
+        if face == .FALLBACK || face == .TITLE { continue }         // there is no built in one
         fonts.faces[face] = load(sources[face], &all)
         fonts.covers[face], _ = font.FontCoverMake(sources[face])
     }
@@ -106,8 +106,8 @@ PainterUseFonts :: proc(painter: ^ui_default.Painter, fonts: ^Fonts) {
 
 // The same for a painter that draws its text from outlines (PainterUseVectorText): the faces are added to the text system (their bytes are the ones of this package) and
 // the painter picks them. Call it after PainterUseVectorText. False when the system has no room for the faces.
-// `fallback`: a font file for the characters those faces lack (another script); it has to live as long as the system.
-PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_karl2d.TextSystem, fallback: []u8 = nil) -> bool {
+// `fallback`: a font file for the characters those faces lack (another script); it has to live as long as the system. `title`: the same for the font of the large texts (title_font.odin).
+PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_karl2d.TextSystem, fallback: []u8 = nil, title: []u8 = nil) -> bool {
     FIRST_FACE :: font.ATLAS_FACES - 8          // the last eight faces of an atlas: the first ones are the family of the font the system was made with
     sources: [8][]u8 = {INTER_SEMIBOLD, INTER_ITALIC, INTER_SEMIBOLD_ITALIC, JETBRAINS_MONO, JETBRAINS_MONO_BOLD, JETBRAINS_MONO_ITALIC, JETBRAINS_MONO_BOLD_ITALIC, icons.LUCIDE_FONT}
     for bytes, i in sources {
@@ -118,6 +118,10 @@ PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_karl2d
     if len(fallback) > 0 {
         if !font_karl2d.TextSystemAddFace(system, FIRST_FACE - 1, fallback) { return false }
         painter.vector_faces[.FALLBACK] = FIRST_FACE - 1
+    }
+    if len(title) > 0 {
+        if !font_karl2d.TextSystemAddFace(system, FIRST_FACE - 2, title) { return false }
+        painter.vector_faces[.TITLE] = FIRST_FACE - 2
     }
     painter.glue_fonts[.MONO] = 1
     painter.draw_icon = proc(painter: ^ui_default.Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) {
@@ -137,34 +141,62 @@ PainterUseVectorText :: proc(painter: ^ui_default.Painter, system: ^font_karl2d.
     painter.flush = proc(painter: ^ui_default.Painter) {
         if painter.vector_text != nil { font_karl2d.RendererFlush(&(cast(^font_karl2d.TextSystem)painter.vector_text).renderer) }
     }
-    painter.draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
-        scale: f32 = ui_default.PainterScale(painter)
-        system: ^font_karl2d.TextSystem = cast(^font_karl2d.TextSystem)painter.vector_text
-        at: ui.Vec2 = ui_default.PaintPoint(painter, position)
-        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
-            rest: string = text
-            for run in font.FallbackNext(first, second, size * scale, &rest) {
-                face: u8 = painter.vector_faces[.FALLBACK if run.second else painter.face]
-                font_karl2d.TextSystemDraw(system, run.text, {at.x, at.y + run.drop}, run.size, color, {face = face})
-                at.x += font_karl2d.TextSystemMeasure(system, run.text, run.size, {face = face}).x
-            }
-            return
+    painter.draw_text = vectorTitled
+    painter.measure_text = vectorMeasureTitled
+}
+
+// The same for the text from outlines
+@(private)
+vectorTitled :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    title, ordinary := vectorTitleCovers(painter)
+    if !ui_default.TitleDraw(painter, title, ordinary, text, position, size, color, vectorText, vectorMeasure) { vectorText(painter, text, position, size, color) }
+}
+
+@(private)
+vectorMeasureTitled :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    title, ordinary := vectorTitleCovers(painter)
+    measured, large := ui_default.TitleMeasure(painter, title, ordinary, text, size, vectorMeasure)
+    return measured if large else vectorMeasure(painter, text, size)
+}
+
+// A text in the face the painter is set to, the characters it lacks in the fallback font of the skin
+@(private)
+vectorText :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    scale: f32 = ui_default.PainterScale(painter)
+    system: ^font_karl2d.TextSystem = cast(^font_karl2d.TextSystem)painter.vector_text
+    at: ui.Vec2 = ui_default.PaintPoint(painter, position)
+    if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            face: u8 = painter.vector_faces[.FALLBACK if run.second else painter.face]
+            font_karl2d.TextSystemDraw(system, run.text, {at.x, at.y + run.drop}, run.size, color, {face = face})
+            at.x += font_karl2d.TextSystemMeasure(system, run.text, run.size, {face = face}).x
         }
-        font_karl2d.TextSystemDraw(system, text, at, size * scale, color, {face = painter.vector_faces[painter.face]})
+        return
     }
-    painter.measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
-        scale: f32 = ui_default.PainterScale(painter)
-        system: ^font_karl2d.TextSystem = cast(^font_karl2d.TextSystem)painter.vector_text
-        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
-            width: f32
-            rest: string = text
-            for run in font.FallbackNext(first, second, size * scale, &rest) {
-                width += font_karl2d.TextSystemMeasure(system, run.text, run.size, {face = painter.vector_faces[.FALLBACK if run.second else painter.face]}).x
-            }
-            return {width / scale, size}
+    font_karl2d.TextSystemDraw(system, text, at, size * scale, color, {face = painter.vector_faces[painter.face]})
+}
+
+@(private)
+vectorMeasure :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    scale: f32 = ui_default.PainterScale(painter)
+    system: ^font_karl2d.TextSystem = cast(^font_karl2d.TextSystem)painter.vector_text
+    if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+        width: f32
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            width += font_karl2d.TextSystemMeasure(system, run.text, run.size, {face = painter.vector_faces[.FALLBACK if run.second else painter.face]}).x
         }
-        return font_karl2d.TextSystemMeasure(system, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
+        return {width / scale, size}
     }
+    return font_karl2d.TextSystemMeasure(system, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
+}
+
+@(private)
+vectorTitleCovers :: proc(painter: ^ui_default.Painter) -> (title: font.FontCover, ordinary: font.FontCover) {
+    if painter.vector_faces[.TITLE] == 0 { return }
+    system: ^font_karl2d.TextSystem = cast(^font_karl2d.TextSystem)painter.vector_text
+    return font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[.TITLE]))), font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[painter.face])))
 }
 
 // What the face the painter is set to has characters for, and the fallback font (an empty cover without one)
@@ -206,32 +238,8 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
         },
         fill_mesh = fillMesh,
         mesh = {vertices = meshStorage[:]},
-        draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
-            scale: f32 = ui_default.PainterScale(painter)
-            point: ui.Vec2 = ui_default.PaintPoint(painter, position)
-            if first, second := coversOf(painter); font.FallbackNeeded(first, second, text) {
-                rest: string = text
-                for run in font.FallbackNext(first, second, size * scale, &rest) {
-                    face: karl2d.Font = (cast(^Fonts)painter.fonts).faces[.FALLBACK if run.second else painter.face]
-                    karl2d.draw_text(run.text, {offCenter(point.x), offCenter(point.y + run.drop)}, run.size, color, face)
-                    point.x += karl2d.measure_text(run.text, run.size, face).x
-                }
-                return
-            }
-            karl2d.draw_text(text, {offCenter(point.x), offCenter(point.y)}, size * scale, color, fontOf(painter))
-        },
-        measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
-            scale: f32 = ui_default.PainterScale(painter)
-            if first, second := coversOf(painter); font.FallbackNeeded(first, second, text) {
-                width: f32
-                rest: string = text
-                for run in font.FallbackNext(first, second, size * scale, &rest) {
-                    width += karl2d.measure_text(run.text, run.size, (cast(^Fonts)painter.fonts).faces[.FALLBACK if run.second else painter.face]).x
-                }
-                return {width / scale, size}
-            }
-            return karl2d.measure_text(text, size * scale, fontOf(painter)) / scale
-        },
+        draw_text = textTitled,
+        measure_text = measureTitled,
         draw_texture = proc(painter: ^ui_default.Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color) {
             if texture == 0 || int(texture) > texture_count || textures[texture - 1] == {} { return }
             ui_default.PainterFlush(painter)
@@ -285,6 +293,59 @@ fontOf :: proc(painter: ^ui_default.Painter) -> karl2d.Font {
     if painter.fonts != nil { return (cast(^Fonts)painter.fonts).faces[painter.face] }
     if painter.user == nil { return karl2d.FONT_DEFAULT }
     return (cast(^karl2d.Font)painter.user)^
+}
+
+// The draw and measure procs of the painter: a large text goes to the title font of the skin, every other one is drawn as it is
+@(private)
+textTitled :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    title, ordinary := titleCovers(painter)
+    if !ui_default.TitleDraw(painter, title, ordinary, text, position, size, color, textFaced, measureFaced) { textFaced(painter, text, position, size, color) }
+}
+
+@(private)
+measureTitled :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    title, ordinary := titleCovers(painter)
+    measured, large := ui_default.TitleMeasure(painter, title, ordinary, text, size, measureFaced)
+    return measured if large else measureFaced(painter, text, size)
+}
+
+// A text in the face the painter is set to, the characters it lacks in the fallback font of the skin
+@(private)
+textFaced :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    scale: f32 = ui_default.PainterScale(painter)
+    point: ui.Vec2 = ui_default.PaintPoint(painter, position)
+    if first, second := coversOf(painter); font.FallbackNeeded(first, second, text) {
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            face: karl2d.Font = (cast(^Fonts)painter.fonts).faces[.FALLBACK if run.second else painter.face]
+            karl2d.draw_text(run.text, {offCenter(point.x), offCenter(point.y + run.drop)}, run.size, color, face)
+            point.x += karl2d.measure_text(run.text, run.size, face).x
+        }
+        return
+    }
+    karl2d.draw_text(text, {offCenter(point.x), offCenter(point.y)}, size * scale, color, fontOf(painter))
+}
+
+@(private)
+measureFaced :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    scale: f32 = ui_default.PainterScale(painter)
+    if first, second := coversOf(painter); font.FallbackNeeded(first, second, text) {
+        width: f32
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            width += karl2d.measure_text(run.text, run.size, (cast(^Fonts)painter.fonts).faces[.FALLBACK if run.second else painter.face]).x
+        }
+        return {width / scale, size}
+    }
+    return karl2d.measure_text(text, size * scale, fontOf(painter)) / scale
+}
+
+// What the title font of the skin has characters for (an empty cover without one), and the face the painter is set to
+@(private)
+titleCovers :: proc(painter: ^ui_default.Painter) -> (title: font.FontCover, ordinary: font.FontCover) {
+    if painter.fonts == nil { return }
+    fonts: ^Fonts = cast(^Fonts)painter.fonts
+    return fonts.covers[.TITLE], fonts.covers[painter.face]
 }
 
 // What the face the painter is set to has characters for, and the fallback font (an empty cover without one)

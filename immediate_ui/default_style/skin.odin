@@ -15,11 +15,14 @@ package ui_default
 // `.FALLBACK` is no face to draw in but the font of the characters the other faces lack: `font_fallback = NotoSansThai.ttf` shows Thai in every text of the ui. Inter and JetBrains Mono have latin,
 // greek and cyrillic letters. There is no built in fallback: a font for Chinese is ten times as big as this library. How the two fonts share a line: vector_font/fallback.odin.
 //
+// `.TITLE` is the font of the large texts: `font_title = Display.ttf` gives titles a look of their own while the small text stays easy to read (title_font.odin), `title_size = 24` in the same file
+// says from which size on (`Theme.title_size`, else 20).
+//
 // A style may also say how big the whole ui is: `scale = 1.25` is a quarter bigger, text, controls and spacing together (`Theme.scale`, a field of the theme like its colors).
 //
 // `ui_kit.UseSkinFonts` draws in them for the demos, `glue_karl2d.FontsLoad` and `glue_raylib.FontsLoad` take the bytes.
 //
-// Limits: the names of widgets that are not made of parts are measured in the regular face, so a strong face that is much wider than the regular one overflows them (give such a control a size); a font per face, not per size; one fallback font for all the faces (its letters are not bold in a strong text), no right to left text and no joined letters; the icons are always Lucide; a font in the style file makes it a third bigger than the font (whoever gets the style gets the font: its license has to allow that);
+// Limits: the names of widgets that are not made of parts are measured in the regular face, so a strong face that is much wider than the regular one overflows them (give such a control a size); two sizes of fonts at most, and only for the regular and the strong face (title_font.odin); one fallback font for all the faces (its letters are not bold in a strong text), no right to left text and no joined letters; the icons are always Lucide; a font in the style file makes it a third bigger than the font (whoever gets the style gets the font: its license has to allow that);
 //     a file that cannot be read or is not a font leaves the built in face.
 
 import "core:encoding/base64"
@@ -37,7 +40,7 @@ SkinFonts :: struct {
 // The bytes of the font files of a skin, a face with no bytes is the built in one (SkinFontsRead in skin_files.odin and SkinFontsDecode make them)
 SkinFontBytes :: [Face][]u8
 
-// The key of a face in the style file: "regular", "strong", "italic", "mono", "mono_strong", "strong_italic", "mono_italic", "mono_strong_italic"
+// The key of a face in the style file: "regular", "strong", "italic", "mono", "mono_strong", "strong_italic", "mono_italic", "mono_strong_italic", and "fallback" and "title"
 FaceKey :: proc(face: Face) -> string {
     switch face {
     case .REGULAR: return "regular"
@@ -49,6 +52,7 @@ FaceKey :: proc(face: Face) -> string {
     case .MONO_ITALIC: return "mono_italic"
     case .MONO_STRONG_ITALIC: return "mono_strong_italic"
     case .FALLBACK: return "fallback"
+    case .TITLE: return "title"
     }
     return ""
 }

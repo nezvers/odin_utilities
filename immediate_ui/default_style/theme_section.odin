@@ -8,7 +8,7 @@ package ui_default
 //
 // What is declared inside has the theme around it with these changes: its colors, its shapes and its measures, also a popup that is opened there. Sections may be in each other. A theme is made
 // once a frame for each place in another section it is used in, so a dark theme that becomes a light one is followed.
-// Limits: a section keeps the scale (`Theme.scale`) of the program, the whole ui has one; THEME_SECTIONS different ones in a frame, what comes after that has the theme around it; the width of the scroll bars is the one of the program.
+// Limits: a section keeps the scale (`Theme.scale`) and the size of titles (`Theme.title_size`) of the program, the whole ui has one; THEME_SECTIONS different ones in a frame, what comes after that has the theme around it; the width of the scroll bars is the one of the program.
 
 import ui ".."
 
@@ -59,9 +59,10 @@ ThemeSectionBegin :: proc(ctx: ^ui.Context, key: rawptr, change: proc(data: rawp
         ctx.section_count += 1
         section: ^ThemeSection = &painter.sections[found]
         section^ = {key = key, parent = outer, theme = painter.theme if outer == 0 else painter.sections[outer - 1].theme, metrics = ctx.style.metrics}
-        scale: f32 = section.theme.scale
+        scale, title_size: f32 = section.theme.scale, section.theme.title_size
         change(data, &section.theme, &section.metrics)
         section.theme.scale = scale         // the layout and the pointer of the frame have one scale: another one while a section is drawn would put it elsewhere
+        section.theme.title_size = title_size       // a text is measured with the theme of the program
     }
     ctx.section = u8(found + 1)
     ctx.style.metrics = painter.sections[found].metrics

@@ -73,7 +73,7 @@ fontsLoadFaces :: proc(ctx: ^kit.Context) {
         .STRONG_ITALIC = INTER_SEMIBOLD_ITALIC, .MONO_ITALIC = JETBRAINS_MONO_ITALIC, .MONO_STRONG_ITALIC = JETBRAINS_MONO_BOLD_ITALIC,
     }
     for face in ui_default.Face {
-        if face == .FALLBACK { continue }
+        if face == .FALLBACK || face == .TITLE { continue }         // only when the skin has one: below
         bytes: []u8 = skin_bytes[face] if len(skin_bytes[face]) > 0 else sources[face]
         loaded: kit.Font = kit.FontLoad(ctx, bytes, 32, 1280)
         if loaded == kit.FONT_DEFAULT && len(skin_bytes[face]) > 0 {
@@ -88,6 +88,11 @@ fontsLoadFaces :: proc(ctx: ^kit.Context) {
         // few glyphs to begin with: the ones of a text are made when it is drawn
         if ok { fonts.faces[.FALLBACK] = kit.FontLoad(ctx, skin_bytes[.FALLBACK], 32, 128) }
         if fonts.faces[.FALLBACK] != kit.FONT_DEFAULT { fonts.covers[.FALLBACK] = cover }
+    }
+    if len(skin_bytes[.TITLE]) > 0 {
+        cover, ok := font.FontCoverMake(skin_bytes[.TITLE])
+        if ok { fonts.faces[.TITLE] = kit.FontLoad(ctx, skin_bytes[.TITLE], 32, 1280) }
+        if fonts.faces[.TITLE] != kit.FONT_DEFAULT { fonts.covers[.TITLE] = cover }
     }
     fonts.skin_serial = skin_serial
 }
@@ -118,6 +123,51 @@ fontOf :: proc(painter: ^ui_default.Painter) -> kit.Font {
         font = kit.Font(painter.glue_fonts[face])
     }
     return font if font != kit.FONT_DEFAULT else kit.Font(painter.glue_fonts[.REGULAR])
+}
+
+// The draw and measure procs of the painter: a large text goes to the title font of the skin, every other one is drawn as it is
+@(private)
+textTitled :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    title, ordinary := fonts.covers[.TITLE], coverOf(painter)
+    if !ui_default.TitleDraw(painter, title, ordinary, text, position, size, color, textFaced, measureFaced) { textFaced(painter, text, position, size, color) }
+}
+
+@(private)
+measureTitled :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    title, ordinary := fonts.covers[.TITLE], coverOf(painter)
+    measured, large := ui_default.TitleMeasure(painter, title, ordinary, text, size, measureFaced)
+    return measured if large else measureFaced(painter, text, size)
+}
+
+// A text in the face the painter is set to, the characters it lacks in the fallback font of the skin
+@(private)
+textFaced :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    scale: f32 = ui_default.PainterScale(painter)
+    at: kit.Vec2 = ui_default.PaintPoint(painter, position)
+    if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
+        rest: string = text
+        for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
+            face: kit.Font = fonts.faces[.FALLBACK] if run.second else fontOf(painter)
+            kit.DrawTextFont(contextOf(painter), face, run.text, {at.x, at.y + run.drop}, run.size, kit.Color(color))
+            at.x += kit.MeasureTextFont(contextOf(painter), face, run.text, run.size).x
+        }
+        return
+    }
+    kit.DrawTextFont(contextOf(painter), fontOf(painter), text, at, size * scale, kit.Color(color))
+}
+
+@(private)
+measureFaced :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    scale: f32 = ui_default.PainterScale(painter)
+    if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
+        width: f32
+        rest: string = text
+        for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
+            width += kit.MeasureTextFont(contextOf(painter), fonts.faces[.FALLBACK] if run.second else fontOf(painter), run.text, run.size).x
+        }
+        return {width / scale, size}
+    }
+    return kit.MeasureTextFont(contextOf(painter), fontOf(painter), text, size * scale) / scale
 }
 
 // Where the soft edged shapes are built (a shape is drawn as soon as it is built, so one storage serves all painters)
@@ -164,32 +214,8 @@ PainterInit :: proc(painter: ^ui_default.Painter) {
             scale: f32 = ui_default.PainterScale(painter)
             fillRounded(painter, ui_default.PaintRect(painter, rect), radius * scale, color)
         },
-        draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
-            scale: f32 = ui_default.PainterScale(painter)
-            at: kit.Vec2 = ui_default.PaintPoint(painter, position)
-            if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
-                rest: string = text
-                for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
-                    face: kit.Font = fonts.faces[.FALLBACK] if run.second else fontOf(painter)
-                    kit.DrawTextFont(contextOf(painter), face, run.text, {at.x, at.y + run.drop}, run.size, kit.Color(color))
-                    at.x += kit.MeasureTextFont(contextOf(painter), face, run.text, run.size).x
-                }
-                return
-            }
-            kit.DrawTextFont(contextOf(painter), fontOf(painter), text, at, size * scale, kit.Color(color))
-        },
-        measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
-            scale: f32 = ui_default.PainterScale(painter)
-            if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
-                width: f32
-                rest: string = text
-                for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
-                    width += kit.MeasureTextFont(contextOf(painter), fonts.faces[.FALLBACK] if run.second else fontOf(painter), run.text, run.size).x
-                }
-                return {width / scale, size}
-            }
-            return kit.MeasureTextFont(contextOf(painter), fontOf(painter), text, size * scale) / scale
-        },
+        draw_text = textTitled,
+        measure_text = measureTitled,
         draw_icon = proc(painter: ^ui_default.Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) {
             if painter.glue_icon_font == 0 { return }
             // an icon is a letter of the icon font: its box is the em, so the size of the text is the side of the square
@@ -457,7 +483,7 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     // a device with nothing but a touch screen starts with the sizes of a finger, so the page does not move at the first tap; a program that chose (ALWAYS, NEVER) keeps its choice
     TouchSizeShare(ui_ctx, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
-    ui.UiMeasureCacheScale(ui_ctx, scale, skin_serial)
+    ui.UiMeasureCacheScale(ui_ctx, scale, ui_default.MeasureFontsNumber(painter, skin_serial))
     ui.UiBegin(ui_ctx, InputFrom(kit_ctx, scale), kit_ctx.delta_time, kit_ctx.screen / scale, style)
     aimShare(ui_ctx, kit_ctx, scale)
 }

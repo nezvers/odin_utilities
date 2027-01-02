@@ -81,7 +81,7 @@ FontsLoad :: proc(fonts: ^Fonts, size: i32 = 32, glyph_count: int = 1280, skin: 
         }
     }
     for face in ui_default.Face {
-        if len(sources[face]) == 0 { continue }         // the fallback font: there is no built in one
+        if len(sources[face]) == 0 { continue }         // the fallback and the title font: there are no built in ones
         fonts.faces[face] = load(sources[face], size, codepoints[:glyph_count])
     }
     fonts.glyph_count = glyph_count
@@ -124,8 +124,8 @@ PainterUseFonts :: proc(painter: ^ui_default.Painter, fonts: ^Fonts) {
 
 // The same for a painter that draws its text from outlines (PainterUseVectorText): the faces are added to the text system (their bytes are the ones of this package) and
 // the painter picks them. Call it after PainterUseVectorText. False when the system has no room for the faces.
-// `fallback`: a font file for the characters those faces lack (another script); it has to live as long as the system.
-PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSystem, fallback: []u8 = nil) -> bool {
+// `fallback`: a font file for the characters those faces lack (another script); it has to live as long as the system. `title`: the same for the font of the large texts (title_font.odin).
+PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSystem, fallback: []u8 = nil, title: []u8 = nil) -> bool {
     FIRST_FACE :: font.ATLAS_FACES - 8          // the last eight faces of an atlas: the first ones are the family of the font the system was made with
     sources: [8][]u8 = {INTER_SEMIBOLD, INTER_ITALIC, INTER_SEMIBOLD_ITALIC, JETBRAINS_MONO, JETBRAINS_MONO_BOLD, JETBRAINS_MONO_ITALIC, JETBRAINS_MONO_BOLD_ITALIC, icons.LUCIDE_FONT}
     for bytes, i in sources {
@@ -136,6 +136,10 @@ PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_raylib
     if len(fallback) > 0 {
         if !font_raylib.TextSystemAddFace(system, FIRST_FACE - 1, fallback) { return false }
         painter.vector_faces[.FALLBACK] = FIRST_FACE - 1
+    }
+    if len(title) > 0 {
+        if !font_raylib.TextSystemAddFace(system, FIRST_FACE - 2, title) { return false }
+        painter.vector_faces[.TITLE] = FIRST_FACE - 2
     }
     painter.glue_fonts[.MONO] = 1
     painter.draw_icon = proc(painter: ^ui_default.Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) {
@@ -165,42 +169,8 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^rl.Font = nil) {
             roundness: f32 = radius / (min(rect.z, rect.w) * 0.5)
             rl.DrawRectangleRounded(transmute(rl.Rectangle)ui_default.PaintRect(painter, rect), roundness, i32(ui.RoundedSegments(radius * scale) * 4), rl.Color(color))
         },
-        draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
-            buffer: [TEXT_BUFFER_SIZE]u8
-            scale: f32 = ui_default.PainterScale(painter)
-            if painter.fonts != nil {
-                fonts: ^Fonts = cast(^Fonts)painter.fonts
-                at: ui.Vec2 = ui_default.PaintPoint(painter, position)
-                if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
-                    rest: string = text
-                    for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
-                        face: ui_default.Face = .FALLBACK if run.second else painter.face
-                        drawText(fonts, face, run.text, {at.x, at.y + run.drop}, run.size, color)
-                        at.x += measureText(fonts, face, run.text, run.size) or_else 0
-                    }
-                    return
-                }
-                if drawText(fonts, painter.face, text, at, size * scale, color) { return }
-            }
-            rl.DrawTextEx(fontOf(painter), cstringInto(&buffer, text), ui_default.PaintPoint(painter, position), size * scale, spacingOf(painter, size * scale), rl.Color(color))
-        },
-        measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
-            buffer: [TEXT_BUFFER_SIZE]u8
-            scale: f32 = ui_default.PainterScale(painter)
-            if painter.fonts != nil {
-                fonts: ^Fonts = cast(^Fonts)painter.fonts
-                if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
-                    width: f32
-                    rest: string = text
-                    for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
-                        width += measureText(fonts, .FALLBACK if run.second else painter.face, run.text, run.size) or_else 0
-                    }
-                    return {width / scale, size}
-                }
-                if width, ok := measureText(fonts, painter.face, text, size * scale); ok { return {width, size * scale} / scale }
-            }
-            return rl.MeasureTextEx(fontOf(painter), cstringInto(&buffer, text), size * scale, spacingOf(painter, size * scale)) / scale
-        },
+        draw_text = textTitled,
+        measure_text = measureTitled,
         draw_texture = proc(painter: ^ui_default.Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color) {
             if texture == 0 || int(texture) > texture_count || textures[texture - 1].id == 0 { return }
             ui_default.PainterFlush(painter)
@@ -232,34 +202,62 @@ PainterUseVectorText :: proc(painter: ^ui_default.Painter, system: ^font_raylib.
     painter.flush = proc(painter: ^ui_default.Painter) {
         if painter.vector_text != nil { font_raylib.RendererFlush(&(cast(^font_raylib.TextSystem)painter.vector_text).renderer) }
     }
-    painter.draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
-        scale: f32 = ui_default.PainterScale(painter)
-        system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
-        at: ui.Vec2 = ui_default.PaintPoint(painter, position)
-        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
-            rest: string = text
-            for run in font.FallbackNext(first, second, size * scale, &rest) {
-                face: u8 = painter.vector_faces[.FALLBACK if run.second else painter.face]
-                font_raylib.TextSystemDraw(system, run.text, {at.x, at.y + run.drop}, run.size, rl.Color(color), {face = face})
-                at.x += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = face}).x
-            }
-            return
+    painter.draw_text = vectorTitled
+    painter.measure_text = vectorMeasureTitled
+}
+
+// The same for the text from outlines
+@(private)
+vectorTitled :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    title, ordinary := vectorTitleCovers(painter)
+    if !ui_default.TitleDraw(painter, title, ordinary, text, position, size, color, vectorText, vectorMeasure) { vectorText(painter, text, position, size, color) }
+}
+
+@(private)
+vectorMeasureTitled :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    title, ordinary := vectorTitleCovers(painter)
+    measured, large := ui_default.TitleMeasure(painter, title, ordinary, text, size, vectorMeasure)
+    return measured if large else vectorMeasure(painter, text, size)
+}
+
+// A text in the face the painter is set to, the characters it lacks in the fallback font of the skin
+@(private)
+vectorText :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    scale: f32 = ui_default.PainterScale(painter)
+    system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
+    at: ui.Vec2 = ui_default.PaintPoint(painter, position)
+    if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            face: u8 = painter.vector_faces[.FALLBACK if run.second else painter.face]
+            font_raylib.TextSystemDraw(system, run.text, {at.x, at.y + run.drop}, run.size, rl.Color(color), {face = face})
+            at.x += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = face}).x
         }
-        font_raylib.TextSystemDraw(system, text, at, size * scale, rl.Color(color), {face = painter.vector_faces[painter.face]})
+        return
     }
-    painter.measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
-        scale: f32 = ui_default.PainterScale(painter)
-        system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
-        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
-            width: f32
-            rest: string = text
-            for run in font.FallbackNext(first, second, size * scale, &rest) {
-                width += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = painter.vector_faces[.FALLBACK if run.second else painter.face]}).x
-            }
-            return {width / scale, size}
+    font_raylib.TextSystemDraw(system, text, at, size * scale, rl.Color(color), {face = painter.vector_faces[painter.face]})
+}
+
+@(private)
+vectorMeasure :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    scale: f32 = ui_default.PainterScale(painter)
+    system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
+    if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+        width: f32
+        rest: string = text
+        for run in font.FallbackNext(first, second, size * scale, &rest) {
+            width += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = painter.vector_faces[.FALLBACK if run.second else painter.face]}).x
         }
-        return font_raylib.TextSystemMeasure(system, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
+        return {width / scale, size}
     }
+    return font_raylib.TextSystemMeasure(system, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
+}
+
+@(private)
+vectorTitleCovers :: proc(painter: ^ui_default.Painter) -> (title: font.FontCover, ordinary: font.FontCover) {
+    if painter.vector_faces[.TITLE] == 0 { return }
+    system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
+    return font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[.TITLE]))), font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[painter.face])))
 }
 
 // What the face the painter is set to has characters for, and the fallback font (an empty cover without one)
@@ -268,6 +266,69 @@ vectorCovers :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSyst
     if painter.vector_faces[.FALLBACK] == 0 { return }
     first = font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[painter.face])))
     return first, font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[.FALLBACK])))
+}
+
+// The draw and measure procs of the painter: a large text goes to the title font of the skin, every other one is drawn as it is
+@(private)
+textTitled :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    title, ordinary := titleCovers(painter)
+    if !ui_default.TitleDraw(painter, title, ordinary, text, position, size, color, textFaced, measureFaced) { textFaced(painter, text, position, size, color) }
+}
+
+@(private)
+measureTitled :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    title, ordinary := titleCovers(painter)
+    measured, large := ui_default.TitleMeasure(painter, title, ordinary, text, size, measureFaced)
+    return measured if large else measureFaced(painter, text, size)
+}
+
+// A text in the face the painter is set to, the characters it lacks in the fallback font of the skin
+@(private)
+textFaced :: proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
+    buffer: [TEXT_BUFFER_SIZE]u8
+    scale: f32 = ui_default.PainterScale(painter)
+    if painter.fonts != nil {
+        fonts: ^Fonts = cast(^Fonts)painter.fonts
+        at: ui.Vec2 = ui_default.PaintPoint(painter, position)
+        if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
+            rest: string = text
+            for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
+                face: ui_default.Face = .FALLBACK if run.second else painter.face
+                drawText(fonts, face, run.text, {at.x, at.y + run.drop}, run.size, color)
+                at.x += measureText(fonts, face, run.text, run.size) or_else 0
+            }
+            return
+        }
+        if drawText(fonts, painter.face, text, at, size * scale, color) { return }
+    }
+    rl.DrawTextEx(fontOf(painter), cstringInto(&buffer, text), ui_default.PaintPoint(painter, position), size * scale, spacingOf(painter, size * scale), rl.Color(color))
+}
+
+@(private)
+measureFaced :: proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
+    buffer: [TEXT_BUFFER_SIZE]u8
+    scale: f32 = ui_default.PainterScale(painter)
+    if painter.fonts != nil {
+        fonts: ^Fonts = cast(^Fonts)painter.fonts
+        if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
+            width: f32
+            rest: string = text
+            for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
+                width += measureText(fonts, .FALLBACK if run.second else painter.face, run.text, run.size) or_else 0
+            }
+            return {width / scale, size}
+        }
+        if width, ok := measureText(fonts, painter.face, text, size * scale); ok { return {width, size * scale} / scale }
+    }
+    return rl.MeasureTextEx(fontOf(painter), cstringInto(&buffer, text), size * scale, spacingOf(painter, size * scale)) / scale
+}
+
+// What the title font of the skin has characters for (an empty cover without one), and the face the painter is set to
+@(private)
+titleCovers :: proc(painter: ^ui_default.Painter) -> (title: font.FontCover, ordinary: font.FontCover) {
+    if painter.fonts == nil { return }
+    fonts: ^Fonts = cast(^Fonts)painter.fonts
+    return fonts.covers[.TITLE], fonts.covers[painter.face]
 }
 
 // raylib wants a C string: the text is copied into a buffer of the caller (on its stack) with a zero at the end, cut when too long.

@@ -4,6 +4,7 @@ package demo_common
 
 // A skin with fonts (immediate_ui/default_style/skin.odin): the script names a font file for the regular and the strong face, reads the files and tells the kit to draw in them, then names none and the built in
 // fonts come back. The pictures are the same page in both looks. The line in Thai and Georgian is in no built in font: a skin that names a fallback font shows it (`skin_fallback`).
+// A skin with a title font draws only the large texts in it (`skin_title`), and the letters it lacks in the other fonts (`skin_title_scripts`).
 // A skin with a `scale` line makes text, controls and spacing bigger together (`skin_scaled`).
 
 import ui ".."
@@ -155,5 +156,33 @@ script: []kit.Step = {
         return abs(whole - parts) < 0.01 && painter.measure_text(painter, "ทดลอง", 16).x != state.width_before
     }, "a text in two fonts is as wide as its parts, and the Thai is measured in the fallback font"),
     kit.Capture("skin_fallback"),
+    kit.Wait(2),
+    // a font for the titles on top: one title is then in two fonts, and the small texts are as they were
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.width_before = state.app.painter.measure_text(&state.app.painter, "in a title", 19).x
+        ui_default.SkinFontSet(&state.fonts, .TITLE, "FiraCode-Regular.ttf")
+        use()
+        return state.bytes[.TITLE] != nil
+    }, "the file of the title font was read"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        painter: ^ui_default.Painter = &state.app.painter
+        whole: f32 = painter.measure_text(painter, "ทดลอง in a title", 20).x
+        parts: f32 = painter.measure_text(painter, "ทดลอง", 20).x + painter.measure_text(painter, " in a title", 20).x
+        // every letter of the title font is equally wide
+        equal: bool = abs(painter.measure_text(painter, "iiii", 20).x - painter.measure_text(painter, "WWWW", 20).x) < 0.01
+        return abs(whole - parts) < 0.01 && equal && painter.measure_text(painter, "in a title", 19).x == state.width_before
+    }, "a large text is measured in the title font, a small one is not"),
+    kit.Capture("skin_title_scripts"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.scripts = false
+        ui_default.SkinFontSet(&state.fonts, .FALLBACK, "")
+        ui_default.SkinFontSet(&state.fonts, .TITLE, "pixellocale-v-1-4.ttf")
+        use()
+        return state.bytes[.TITLE] != nil && state.bytes[.FALLBACK] == nil
+    }, "another title font"),
+    kit.Wait(4),
+    kit.Capture("skin_title"),
     kit.Wait(2),
 }
