@@ -8,21 +8,31 @@ package compute
 // `cos` are not). Two stages run as one radix 4 pass (four values in registers, one barrier), plus a radix 2 pass when log2 n is odd; the bit reversal is done into shared memory while loading.
 
 import "core:math"
+import "core:strings"
 
 FFT_MAX :: 2048
 FFT_THREADS :: 256
 
 FftKernel :: struct {
-    kernel: Kernel, // data (read_write), twiddles (read), params (read)
+    kernel: Kernel, // in place: data (read_write), twiddles (read), params (read)
+    apart:  Kernel, // out of place: source (read), destination (read_write), twiddles (read), params (read)
 }
 
 FftKernelInit :: proc(d: ^Device, k: ^FftKernel) -> bool {
     assert(d.caps.max_invocations >= FFT_THREADS && d.caps.max_workgroup_memory >= FFT_MAX * 8, "the adapter is too small for the FFT")
-    return KernelInit(d, &k.kernel, FFT_WGSL, "main", {.Read_Write, .Read, .Read})
+    // One body for both: in place the source is the destination array, so `SRC` becomes `dst`.
+    body_in_place, _ := strings.replace_all(FFT_BODY, "SRC[", "dst[", context.temp_allocator)
+    body_apart, _ := strings.replace_all(FFT_BODY, "SRC[", "src[", context.temp_allocator)
+    in_place := strings.concatenate({FFT_HEAD_IN_PLACE, body_in_place}, context.temp_allocator)
+    apart := strings.concatenate({FFT_HEAD_APART, body_apart}, context.temp_allocator)
+    if !KernelInit(d, &k.kernel, in_place, "main", {.Read_Write, .Read, .Read}) { return false }
+    if !KernelInit(d, &k.apart, apart, "main", {.Read, .Read_Write, .Read, .Read}) { KernelFinit(&k.kernel); return false }
+    return true
 }
 
 FftKernelFinit :: proc(k: ^FftKernel) {
     KernelFinit(&k.kernel)
+    KernelFinit(&k.apart)
 }
 
 Fft :: struct {
@@ -33,8 +43,21 @@ Fft :: struct {
 
 // `data` holds `batch` transforms of `n` complex values one after the other. `inverse` flips the sign of the exponent (no scaling).
 FftInit :: proc(d: ^Device, f: ^Fft, k: FftKernel, data: Buffer, n: int, batch: int, inverse: bool = false) -> bool {
+    return FftInitViews(d, f, k, View(data), {}, n, batch, n, n, inverse)
+}
+
+// The general form. Transform b reads `pitch_src` complex values apart from transform b - 1 in `src` and writes `pitch_dst` apart in `dst`
+// (a pitch is in complex values and at least `n`: with a larger one the transforms are the rows of a padded matrix or the blocks of a
+// signal that overlap or skip, and the values between them stay as they were). `dst` with no buffer means in place on `src`; else it is
+// another buffer (wgpu's usage rule: a step cannot read and write the same buffer), and the source stays unchanged.
+FftInitViews :: proc(d: ^Device, f: ^Fft, k: FftKernel, src: BufferView, dst: BufferView, n: int, batch: int, pitch_src: int, pitch_dst: int, inverse: bool = false) -> bool {
     assert(n >= 2 && n <= FFT_MAX && n & (n - 1) == 0, "n is a power of two, at most FFT_MAX")
-    assert(batch > 0 && u32(batch) <= d.caps.max_workgroups && u64(n * batch) * 8 <= data.size)
+    assert(batch > 0 && u32(batch) <= d.caps.max_workgroups)
+    assert(pitch_src >= n && pitch_dst >= n, "a pitch is at least n")
+    apart := dst.buffer.handle != nil
+    assert(!apart || dst.buffer.handle != src.buffer.handle, "out of place needs a buffer of its own for the result")
+    assert(u64((batch - 1) * pitch_src + n) * 8 <= src.size, "the source holds every transform")
+    assert(apart ? u64((batch - 1) * pitch_dst + n) * 8 <= dst.size : pitch_src == pitch_dst, "the destination holds every transform; in place the pitches are equal")
     f^ = {}
     ok: bool
     f.twiddles, ok = BufferInit(d, u64(max(n / 2, 2)) * 8)
@@ -45,11 +68,19 @@ FftInit :: proc(d: ^Device, f: ^Fft, k: FftKernel, data: Buffer, n: int, batch: 
         table[i] = {f32(math.cos(angle)), f32(math.sin(angle))}
     }
     BufferWriteSlice(d, f.twiddles, 0, table)
-    f.params, ok = BufferInit(d, 16)
+    f.params, ok = BufferInit(d, 32)
     if !ok { FftFinit(f); return false }
-    words := [4]u32{u32(n), u32(math.log2(f64(n)) + 0.5), inverse ? 1 : 0, 0}
+    words := [8]u32{u32(n), u32(math.log2(f64(n)) + 0.5), inverse ? 1 : 0, u32(pitch_src), u32(pitch_dst), 0, 0, 0}
     BufferWriteSlice(d, f.params, 0, words[:])
-    if !StepInit(d, &f.step, k.kernel, {data, f.twiddles, f.params}, u32(batch)) { FftFinit(f); return false }
+    tw := View(f.twiddles)
+    pr := View(f.params)
+    good: bool
+    if apart {
+        good = StepInitViews(d, &f.step, k.apart, {src, dst, tw, pr}, u32(batch))
+    } else {
+        good = StepInitViews(d, &f.step, k.kernel, {src, tw, pr}, u32(batch))
+    }
+    if !good { FftFinit(f); return false }
     return true
 }
 
@@ -93,21 +124,35 @@ FftCpu :: proc(data: [][2]f32, inverse: bool = false) {
 }
 
 @(private)
-FFT_WGSL :: `
-struct Params { n: u32, log2n: u32, inverse: u32, pad: u32 }
-@group(0) @binding(0) var<storage, read_write> data: array<vec2<f32>>;
+FFT_HEAD_IN_PLACE :: `
+struct Params { n: u32, log2n: u32, inverse: u32, src_pitch: u32, dst_pitch: u32, pad0: u32, pad1: u32, pad2: u32 }
+@group(0) @binding(0) var<storage, read_write> dst: array<vec2<f32>>;
 @group(0) @binding(1) var<storage, read> tw: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read> p: Params;
+`
+
+@(private)
+FFT_HEAD_APART :: `
+struct Params { n: u32, log2n: u32, inverse: u32, src_pitch: u32, dst_pitch: u32, pad0: u32, pad1: u32, pad2: u32 }
+@group(0) @binding(0) var<storage, read> src: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec2<f32>>;
+@group(0) @binding(2) var<storage, read> tw: array<vec2<f32>>;
+@group(0) @binding(3) var<storage, read> p: Params;
+`
+
+@(private)
+FFT_BODY :: `
 var<workgroup> buf: array<vec2<f32>, 2048>;
 fn cmul(a: vec2<f32>, w: vec2<f32>) -> vec2<f32> { return vec2<f32>(a.x * w.x - a.y * w.y, a.x * w.y + a.y * w.x); }
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let t = lid.x;
     let n = p.n;
-    let base = wid.x * n;
+    let src_base = wid.x * p.src_pitch;
+    let dst_base = wid.x * p.dst_pitch;
     let sign = select(1.0, -1.0, p.inverse != 0u);
     for (var i = t; i < n; i += 256u) {
-        buf[reverseBits(i) >> (32u - p.log2n)] = data[base + i];
+        buf[reverseBits(i) >> (32u - p.log2n)] = SRC[src_base + i];
     }
     workgroupBarrier();
     // Two stages a pass: a group of four values j, j + m, j + 2m, j + 3m meets in both stages, so it is read once, both stages run in
@@ -158,6 +203,6 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
         }
         workgroupBarrier();
     }
-    for (var i = t; i < n; i += 256u) { data[base + i] = buf[i]; }
+    for (var i = t; i < n; i += 256u) { dst[dst_base + i] = buf[i]; }
 }
 `
