@@ -2,6 +2,7 @@
 package compute
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 
 // y[m x n] = act(x[m x k] * W[k x n] + bias[n]) for a few rows (m of 1 to 32: one sample, or a small batch, through a layer). With so few rows
@@ -18,6 +19,7 @@ GemvPath :: enum {
     Auto,
     Scalar,
     Wide,
+    Int8, // the weights are bytes packed by `GemvPackInt8` (four columns of a row to a word) with a scale for each column (n a multiple of 4): a quarter of the bytes
     Half, // the weights are halves packed by `GemvPackWeights` (n a multiple of 4): half the bytes, read with `unpack2x16float`
 }
 
@@ -28,6 +30,8 @@ GemvKernel :: struct {
     reduce:  Kernel, // partial (read), bias (read), y (read_write), params (read)
     wide4:   Kernel, // `wide` and `half` for k a multiple of 4: x is read as vec4 (four k of a row in one load, a third of the load instructions)
     half4:   Kernel,
+    int8:    Kernel, // the same with a fifth binding, the scale of each column; int8_4 for k a multiple of 4
+    int8_4:  Kernel,
     rows:    int,    // rows a workgroup of the vec4 and half kernels carries in registers (a multiple of 4)
 }
 
@@ -42,6 +46,8 @@ GemvKernelInit :: proc(d: ^Device, k: ^GemvKernel, rows: int = GEMV_ROWS_GROUP) 
     if !KernelInit(d, &k.half, gemvWideSource(rows, true, false), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     if !KernelInit(d, &k.wide4, gemvWideSource(rows, false, true), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     if !KernelInit(d, &k.half4, gemvWideSource(rows, true, true), "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.int8, gemvWideSource(rows, false, false, true), "partial_main", {.Read, .Read, .Read_Write, .Read, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.int8_4, gemvWideSource(rows, false, true, true), "partial_main", {.Read, .Read, .Read_Write, .Read, .Read}) { GemvKernelFinit(k); return false }
     return true
 }
 
@@ -51,6 +57,8 @@ GemvKernelFinit :: proc(k: ^GemvKernel) {
     KernelFinit(&k.half)
     KernelFinit(&k.wide4)
     KernelFinit(&k.half4)
+    KernelFinit(&k.int8)
+    KernelFinit(&k.int8_4)
     KernelFinit(&k.reduce)
 }
 
@@ -58,6 +66,30 @@ Gemv :: struct {
     params:  Buffer,
     partial: Buffer, // chunks * m * n floats
     steps:   [2]Step,
+}
+
+// The weights of an `.Int8` GEMV: `plain` is k x n f32 row major; each column gets the scale max |w| / 127 (`scales`, n floats), its weights are rounded
+// to bytes in -127 to 127 and four columns of a row share a word (the lowest column in the lowest byte): `packed` takes k * n / 4 words. `rounded`
+// (k * n, or nil) gets the weights as the kernel sees them (byte times scale), which a reference must use.
+GemvPackInt8 :: proc(plain: []f32, packed: []f32, scales: []f32, rounded: []f32, n, kk: int) {
+    assert(n % 4 == 0 && len(plain) >= n * kk && len(packed) >= n * kk / 4 && len(scales) >= n && (rounded == nil || len(rounded) >= n * kk))
+    for c in 0 ..< n {
+        biggest: f32
+        for r in 0 ..< kk { biggest = max(biggest, abs(plain[r * n + c])) }
+        scales[c] = biggest > 0 ? biggest / 127 : 1
+    }
+    for r in 0 ..< kk {
+        for c4 in 0 ..< n / 4 {
+            word: u32
+            for j in 0 ..< 4 {
+                c := c4 * 4 + j
+                q := clamp(int(math.round(plain[r * n + c] / scales[c])), -127, 127)
+                word |= u32(u8(i8(q))) << u32(8 * j)
+                if rounded != nil { rounded[r * n + c] = f32(q) * scales[c] }
+            }
+            packed[r * (n / 4) + c4] = transmute(f32)word
+        }
+    }
 }
 
 // The weights of a `.Half` GEMV: `plain` is k x n f32 row major, `packed` (k * n / 2 words) holds two halves a word, the lower column in the low half.
@@ -71,11 +103,12 @@ GemvPackWeights :: proc(plain: []f32, packed: []f32, n, kk: int) {
 }
 
 // `bias` is read only with `use_bias` (pass `x` otherwise). `y` is a buffer of its own. `path` picks the kernel: `.Auto` takes the vec4 one when n is a multiple of 4 and the matrix has at least 2^19 weights (below that its slices of k are too few and it is 1 to 2 microseconds slower), `.Scalar` and `.Wide` force one.
-GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None, path: GemvPath = .Auto) -> bool {
+GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None, path: GemvPath = .Auto, scales: Buffer = {}) -> bool {
     assert(m >= 1 && m <= GEMV_ROWS_MAX && n > 0 && kk > 0)
-    assert(x.size >= u64(m * kk) * 4 && w.size >= u64(kk * n) * (path == .Half ? 2 : 4) && y.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
-    assert(path != .Half || n % 4 == 0, "half weights need n to be a multiple of 4")
-    vec4 := path == .Half || (n % 4 == 0 && (path == .Wide || (path == .Auto && n * kk >= 1 << 19)))
+    assert(x.size >= u64(m * kk) * 4 && w.size >= u64(kk * n) * (path == .Int8 ? 1 : path == .Half ? 2 : 4) && y.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
+    assert((path != .Half && path != .Int8) || n % 4 == 0, "half and byte weights need n to be a multiple of 4")
+    assert(path != .Int8 || scales.size >= u64(n) * 4, "byte weights need a scale for each column")
+    vec4 := path == .Half || path == .Int8 || (n % 4 == 0 && (path == .Wide || (path == .Auto && n * kk >= 1 << 19)))
     rows := vec4 ? k.rows : GEMV_ROWS_GROUP
     groups := (m + rows - 1) / rows
     columns := (vec4 ? (n / 4 + 31) / 32 : (n + 31) / 32) * groups
@@ -91,7 +124,7 @@ GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m,
     if !ok { GemvFinit(gv); return false }
     words := [8]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(chunk), u32(chunks), u32(groups)}
     BufferWriteSlice(d, gv.params, 0, words[:])
-    if !StepInit(d, &gv.steps[0], path == .Half ? (kk % 4 == 0 ? k.half4 : k.half) : vec4 ? (kk % 4 == 0 ? k.wide4 : k.wide) : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
+    if !StepInit(d, &gv.steps[0], path == .Int8 ? (kk % 4 == 0 ? k.int8_4 : k.int8) : path == .Half ? (kk % 4 == 0 ? k.half4 : k.half) : vec4 ? (kk % 4 == 0 ? k.wide4 : k.wide) : k.partial, path == .Int8 ? []Buffer{x, w, gv.partial, gv.params, scales} : []Buffer{x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
     if !StepInit(d, &gv.steps[1], k.reduce, {gv.partial, bias, y, gv.params}, u32((m * n + 63) / 64)) { GemvFinit(gv); return false }
     return true
 }
@@ -181,6 +214,15 @@ fn wload(i: u32) -> vec4<f32> { return b[i]; }
 `
 
 @(private)
+GEMV_LOAD_INT8 :: `
+@group(0) @binding(1) var<storage, read> b: array<u32>;
+fn wload(i: u32) -> vec4<f32> {
+    let w = b[i];
+    return vec4<f32>(f32(bitcast<i32>(w << 24u) >> 24u), f32(bitcast<i32>(w << 16u) >> 24u), f32(bitcast<i32>(w << 8u) >> 24u), f32(bitcast<i32>(w) >> 24u));
+}
+`
+
+@(private)
 GEMV_LOAD_F16 :: `
 @group(0) @binding(1) var<storage, read> b: array<vec2<u32>>;
 fn wload(i: u32) -> vec4<f32> { let w = b[i]; return vec4<f32>(unpack2x16float(w.x), unpack2x16float(w.y)); }
@@ -189,17 +231,19 @@ fn wload(i: u32) -> vec4<f32> { let w = b[i]; return vec4<f32>(unpack2x16float(w
 // The vec4 kernel for `rows` rows a workgroup (a multiple of 4), written out: the accumulators are named variables (an array of them cost 10x).
 // `half`: the weights are packed halves. The text is built by hand, not with a format string: WGSL has its own `%`.
 @(private)
-gemvWideSource :: proc(rows: int, half: bool, x4: bool) -> string {
+gemvWideSource :: proc(rows: int, half: bool, x4: bool, int8: bool = false) -> string {
     b: strings.Builder
     strings.builder_init(&b, context.temp_allocator)
     number :: proc(i: int) -> string { return fmt.tprintf("%d", i) }
+    defer_scale := int8
     if x4 {
         vec_head, _ := strings.replace_all(GEMV_WIDE_HEAD, "var<storage, read> a: array<f32>;", "var<storage, read> a: array<vec4<f32>>;", context.temp_allocator)
         strings.write_string(&b, vec_head)
     } else {
         strings.write_string(&b, GEMV_WIDE_HEAD)
     }
-    strings.write_string(&b, half ? GEMV_LOAD_F16 : GEMV_LOAD_F32)
+    if defer_scale { strings.write_string(&b, "@group(0) @binding(4) var<storage, read> sc: array<vec4<f32>>;\n") }
+    if int8 { strings.write_string(&b, GEMV_LOAD_INT8) } else { strings.write_string(&b, half ? GEMV_LOAD_F16 : GEMV_LOAD_F32) }
     head, _ := strings.replace_all(`
 var<workgroup> red: array<vec4<f32>, 512>;
 XROW
@@ -211,7 +255,8 @@ fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup
     let c4 = (wid.x / p.groups) * 32u + lid.x;
     let begin = wid.y * p.chunk;
     let end = min(begin + p.chunk, p.k);
-`, "ROWS", number(rows), context.temp_allocator)
+SCALE`, "ROWS", number(rows), context.temp_allocator)
+    head, _ = strings.replace_all(head, "SCALE", int8 ? "    let scv = select(vec4<f32>(0.0), sc[c4], c4 < n4);\n" : "", context.temp_allocator)
     head, _ = strings.replace_all(head, "XROW", x4 ? "" : "fn xrow(r: u32, kk: u32) -> f32 { return a[r * p.k + kk]; }", context.temp_allocator)
     strings.write_string(&b, head)
     for r in 0 ..< rows {
@@ -256,7 +301,8 @@ fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup
             let at = (lid.y * 32u + lid.x) * 4u;
 `}, context.temp_allocator))
     for h in 0 ..< rows / 4 {
-        strings.write_string(&b, strings.concatenate({"            ", h == 0 ? "" : "else ", "if (half == ", number(h), "u) { red[at] = r", number(4 * h), "; red[at + 1u] = r", number(4 * h + 1), "; red[at + 2u] = r", number(4 * h + 2), "; red[at + 3u] = r", number(4 * h + 3), "; }\n"}, context.temp_allocator))
+        mul := int8 ? " * scv" : ""
+        strings.write_string(&b, strings.concatenate({"            ", h == 0 ? "" : "else ", "if (half == ", number(h), "u) { red[at] = r", number(4 * h), mul, "; red[at + 1u] = r", number(4 * h + 1), mul, "; red[at + 2u] = r", number(4 * h + 2), mul, "; red[at + 3u] = r", number(4 * h + 3), mul, "; }\n"}, context.temp_allocator))
     }
     strings.write_string(&b, `        }
         workgroupBarrier();

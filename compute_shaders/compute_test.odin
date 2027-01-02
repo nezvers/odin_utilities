@@ -724,10 +724,11 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
             {9, 100, 70, true, .Relu}, {16, 1024, 300, true, .None}, {17, 260, 129, false, .Tanh}, {24, 64, 1000, true, .Gelu}, {32, 2048, 256, true, .Relu}, {31, 33, 17, true, .None},
         }
         for cs in cases {
-          for path in ([]GemvPath{.Scalar, .Wide, .Half}) {
-            if path == .Half && cs.n % 4 != 0 { continue }
+          for path in ([]GemvPath{.Scalar, .Wide, .Half, .Int8}) {
+            if (path == .Half || path == .Int8) && cs.n % 4 != 0 { continue }
             x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
-            w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Half ? 2 : 4))
+            w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Int8 ? 1 : path == .Half ? 2 : 4))
+            scales: Buffer
             bias, _ := BufferInit(&d, u64(cs.n) * 4)
             y, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
             hx, hw, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
@@ -744,6 +745,14 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
                 GemvPackWeights(hw, packed, cs.n, cs.k)
                 BufferWriteSlice(&d, w, 0, packed)
                 delete(packed)
+            } else if path == .Int8 {
+                // Bytes and a scale a column: the reference sees the weights the kernel sees.
+                packed, hs := make([]f32, cs.k * cs.n / 4), make([]f32, cs.n)
+                GemvPackInt8(hw, packed, hs, hw, cs.n, cs.k)
+                BufferWriteSlice(&d, w, 0, packed)
+                scales, _ = BufferInit(&d, u64(cs.n) * 4)
+                BufferWriteSlice(&d, scales, 0, hs)
+                delete(packed); delete(hs)
             } else {
                 BufferWriteSlice(&d, w, 0, hw)
             }
@@ -751,7 +760,7 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
             want := make([]f32, cs.m * cs.n)
             MatmulCpu(hx, hw, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
             gv: Gemv
-            testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act, path))
+            testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act, path, scales))
             steps: [2]Step
             g: Graph
             GraphInit(&g, steps[:])
@@ -772,7 +781,7 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
             RingRelease(&ring, slot)
             RingFinit(&ring)
             GemvFinit(&gv)
-            BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y)
+            BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y); BufferFinit(&scales)
             delete(hx); delete(hw); delete(hbias); delete(want)
           }
         }

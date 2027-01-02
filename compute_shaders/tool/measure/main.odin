@@ -375,14 +375,23 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
         compute.GemvPackWeights(host, hp, sh.n, sh.k)
         compute.BufferWriteSlice(d, wh, 0, hp)
         delete(hp)
+        wq, _ := compute.BufferInit(d, u64(sh.k * sh.n))
+        sq, _ := compute.BufferInit(d, u64(sh.n) * 4)
+        qp, qs := make([]f32, sh.k * sh.n / 4), make([]f32, sh.n)
+        compute.GemvPackInt8(host, qp, qs, nil, sh.n, sh.k)
+        compute.BufferWriteSlice(d, wq, 0, qp)
+        compute.BufferWriteSlice(d, sq, 0, qs)
+        delete(qp); delete(qs)
         steps: [2]compute.Step
         g: compute.Graph
         gv: compute.Gemv
         mm: compute.Matmul
         bytes := f64(sh.k * sh.n) * 4
-        for which in 0 ..< 10 {
+        for which in 0 ..< 11 {
             compute.GraphInit(&g, steps[:])
-            if which >= 4 {
+            if which == 10 {
+                assert(compute.GemvInit(d, &gv, gk, x, wq, bias, y, sh.m, sh.n, sh.k, true, .Relu, .Int8, sq) && compute.GemvAdd(&g, gv))
+            } else if which >= 4 {
                 i := (which - 4) / 2
                 assert(compute.GemvInit(d, &gv, gks[i], x, which % 2 == 1 ? wh : w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which % 2 == 1 ? .Half : .Wide) && compute.GemvAdd(&g, gv))
             } else if which < 3 {
@@ -392,7 +401,7 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
             }
             compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
             ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
-            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : which == 2 ? "gemv16" : which == 3 ? "tile" : fmt.tprintf("%s rows %d", which % 2 == 1 ? "gemv16" : "gemv4", row_choices[(which - 4) / 2])
+            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : which == 2 ? "gemv16" : which == 3 ? "tile" : which == 10 ? "gemv8" : fmt.tprintf("%s rows %d", which % 2 == 1 ? "gemv16" : "gemv4", row_choices[(which - 4) / 2])
             if timed {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: GPU %.4f ms = %.0f GB/s, wall %.3f ms, p99 wall %.3f ms", name, sh.m, sh.n, sh.k, gs.median, bytes / gs.median / 1e6, ws.median, ws.p99)
             } else {
@@ -400,7 +409,7 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
             }
             if which < 3 || which >= 4 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
         }
-        compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&wh); compute.BufferFinit(&bias); compute.BufferFinit(&y)
+        compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&wh); compute.BufferFinit(&bias); compute.BufferFinit(&y); compute.BufferFinit(&wq); compute.BufferFinit(&sq)
         delete(host)
     }
 }
