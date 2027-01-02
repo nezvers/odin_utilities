@@ -12,6 +12,7 @@ package demo_kit
 // - The first run (no golden yet) writes the golden image and says so. Look at it, commit it.
 // - Later runs compare: a pixel differs when a channel is off by more than CAPTURE_TOLERANCE, the test fails when more than
 //   CAPTURE_MAX_BAD (a part, 0.002 = 0.2 percent; `Demo.capture_max_bad` sets another) of the pixels differ. The frame is saved as `<name>.actual.png` next to the golden.
+//   It fails too when one small spot changed clearly (CAPTURE_SPOT_MAX), however small a part of the picture that is.
 // - `-define:DEMO_CAPTURE_UPDATE=true` replaces the golden images with what is drawn now.
 // - Capturing is on only with `-define:DEMO_CAPTURE=true` (a window is needed: `odin run <lib>/demo_raylib -define:DEMO_TEST=true
 //   -define:DEMO_CAPTURE=true`). Without it, and on the headless backend, a Capture step is skipped, so `odin test` is not affected.
@@ -28,6 +29,13 @@ import "core:path/filepath"
 DEMO_CAPTURE :: #config(DEMO_CAPTURE, false)
 DEMO_CAPTURE_UPDATE :: #config(DEMO_CAPTURE_UPDATE, false)
 CAPTURE_TOLERANCE :: #config(DEMO_CAPTURE_TOLERANCE, 8)
+
+// A small change can be plain to see (a knob that is hollow instead of filled) and still be far below CAPTURE_MAX_BAD. So a picture also fails when more than CAPTURE_SPOT_MAX pixels of one
+// square of CAPTURE_SPOT x CAPTURE_SPOT are off by more than CAPTURE_SPOT_TOLERANCE. Measured with the pictures of immediate_ui: a letter or a line that rounds to the next pixel changes up to 38
+// of the 64, filled areas and icons that changed 47 to 64.
+CAPTURE_SPOT :: 8
+CAPTURE_SPOT_TOLERANCE :: 64
+CAPTURE_SPOT_MAX :: #config(DEMO_CAPTURE_SPOT_MAX, 44)          // 64 turns the rule off
 
 // What came of one capture
 CaptureResult :: enum u8 {
@@ -60,6 +68,63 @@ ImageDifference :: proc(a: []u8, b: []u8, tolerance: int = CAPTURE_TOLERANCE) ->
         if worst > tolerance { pixels += 1 }
     }
     return
+}
+
+// The square of CAPTURE_SPOT x CAPTURE_SPOT pixels where two images of the same size differ most: how many of its pixels are off by more than `tolerance`, and its top left corner. Every
+// position is looked at (the sums slide along, so that costs no more than a few passes over the picture): squares on a grid would split a change between them. One row of counters comes from
+// `allocator`.
+ImageSpot :: proc(a: []u8, b: []u8, width: int, height: int, tolerance: int = CAPTURE_SPOT_TOLERANCE, allocator := context.temp_allocator) -> (pixels: int, x: int, y: int) {
+    assert(len(a) == len(b) && len(a) >= width * height * 4)
+    off :: proc(a: []u8, b: []u8, at: int, tolerance: int) -> int {
+        for channel in 0 ..< 3 {
+            if abs(int(a[at + channel]) - int(b[at + channel])) > tolerance { return 1 }
+        }
+        return 0
+    }
+    columns: []int = make([]int, width, allocator)          // of each column, the pixels that are off in the rows of the square
+    defer delete(columns, allocator)
+    for bottom in 0 ..< height {
+        sum: int = 0
+        for right in 0 ..< width {
+            columns[right] += off(a, b, (bottom * width + right) * 4, tolerance)
+            if bottom >= CAPTURE_SPOT { columns[right] -= off(a, b, ((bottom - CAPTURE_SPOT) * width + right) * 4, tolerance) }
+            sum += columns[right]
+            if right >= CAPTURE_SPOT { sum -= columns[right - CAPTURE_SPOT] }
+            if sum > pixels {
+                pixels = sum
+                x = max(right - CAPTURE_SPOT + 1, 0)
+                y = max(bottom - CAPTURE_SPOT + 1, 0)
+            }
+        }
+    }
+    return
+}
+
+// What a picture differs in from the golden one, and whether that is too much
+@(private)
+CaptureDifference :: struct {
+    bad: bool,
+    different: int,             // pixels off by more than CAPTURE_TOLERANCE
+    biggest: int,               // the biggest difference of a channel
+    spot: int,                  // pixels that changed clearly in the worst small square
+    spot_x, spot_y: int,
+}
+
+@(private)
+captureDifference :: proc(rgba: []u8, golden: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (difference: CaptureDifference) {
+    difference.different, difference.biggest = ImageDifference(rgba, golden)
+    if difference.biggest > CAPTURE_SPOT_TOLERANCE {
+        difference.spot, difference.spot_x, difference.spot_y = ImageSpot(rgba, golden, width, height)
+    }
+    difference.bad = f32(difference.different) > f32(width * height) * max_bad || (len(frames) > 0 && difference.different > 0) || difference.spot > CAPTURE_SPOT_MAX
+    return
+}
+
+// The end of a message about a picture: where to look when a small spot is why it failed
+@(private)
+captureSpotText :: proc(difference: CaptureDifference) -> string {
+    if difference.spot <= CAPTURE_SPOT_MAX { return "" }
+    return fmt.tprintf(", most clearly at %d, %d: %d of %d pixels", difference.spot_x, difference.spot_y, difference.spot, CAPTURE_SPOT * CAPTURE_SPOT)
 }
 
 // The golden image of a capture step: next to the file of the script, in a folder per backend
@@ -112,11 +177,11 @@ CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames:
         PngWrite(CapturePath(script_file, ctx.backend.name, name, ".actual"), width, height, rgba)
         return .SIZE_CHANGED, fmt.aprintf("capture %s: the screen is %dx%d, the golden image %dx%d", name, width, height, golden_width, golden_height)
     }
-    different, biggest := ImageDifference(rgba, golden)
-    if f32(different) > f32(width * height) * max_bad || (len(frames) > 0 && different > 0) {
+    difference: CaptureDifference = captureDifference(rgba, golden, width, height, frames, max_bad)
+    if difference.bad {
         actual_path: string = CapturePath(script_file, ctx.backend.name, name, ".actual")
         PngWrite(actual_path, width, height, full)
-        return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ (up to %d in a channel), see %s", name, different, width * height, biggest, actual_path)
+        return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ (up to %d in a channel%s), see %s", name, difference.different, width * height, difference.biggest, captureSpotText(difference), actual_path)
     }
     return .MATCH, ""
 }
@@ -127,19 +192,16 @@ CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames:
 @(private)
 captureVariant :: proc(ctx: ^Context, script_file: string, name: string, shared_path: string, full: []u8, rgba: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (result: CaptureResult, message: string) {
     variant_path: string = CapturePath(script_file, ctx.backend.capture_variant, name)
-    differs :: proc(path: string, rgba: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (bad: bool, different: int, biggest: int, ok: bool) {
+    differs :: proc(path: string, rgba: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (difference: CaptureDifference, ok: bool) {
         golden, golden_width, golden_height, read_ok := PngRead(path, context.temp_allocator)
         if !read_ok { return }
-        ok = true
-        if golden_width != width || golden_height != height { return true, width * height, 255, true }
-        different, biggest = ImageDifference(rgba, golden)
-        bad = f32(different) > f32(width * height) * max_bad || (len(frames) > 0 && different > 0)
-        return
+        if golden_width != width || golden_height != height { return {bad = true, different = width * height, biggest = 255}, true }
+        return captureDifference(rgba, golden, width, height, frames, max_bad), true
     }
-    shared_bad, _, _, shared_ok := differs(shared_path, rgba, width, height, frames, max_bad)
+    shared, shared_ok := differs(shared_path, rgba, width, height, frames, max_bad)
     if !shared_ok { return .ERROR, fmt.aprintf("capture %s: could not read %s", name, shared_path) }
     if DEMO_CAPTURE_UPDATE {
-        if !shared_bad {
+        if !shared.bad {
             if os.exists(variant_path) {
                 os.remove(variant_path)
                 fmt.printfln("[DEMO TEST] capture %s: removed %s (equal to the shared picture now)", name, variant_path)
@@ -151,12 +213,12 @@ captureVariant :: proc(ctx: ^Context, script_file: string, name: string, shared_
         return .WRITTEN, ""
     }
     golden_path: string = variant_path if os.exists(variant_path) else shared_path
-    bad, different, biggest, ok := differs(golden_path, rgba, width, height, frames, max_bad)
+    difference, ok := differs(golden_path, rgba, width, height, frames, max_bad)
     if !ok { return .ERROR, fmt.aprintf("capture %s: could not read %s", name, golden_path) }
-    if bad {
+    if difference.bad {
         actual_path: string = CapturePath(script_file, ctx.backend.capture_variant, name, ".actual")
         PngWrite(actual_path, width, height, full)
-        return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ from %s (up to %d in a channel), see %s", name, different, width * height, golden_path, biggest, actual_path)
+        return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ from %s (up to %d in a channel%s), see %s", name, difference.different, width * height, golden_path, difference.biggest, captureSpotText(difference), actual_path)
     }
     return .MATCH, ""
 }
