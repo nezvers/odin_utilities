@@ -179,3 +179,22 @@ test_get_rects_runs_out_of_capacity :: proc(t: ^testing.T) {
     _, last_ok := GetRects(&packer, 1)
     testing.expect(t, last_ok)
 }
+
+@(test)
+test_rectangles_of_the_same_size_stand_in_the_order_they_were_requested :: proc(t: ^testing.T) {
+    buffer: [64 * mem.Kilobyte]byte
+    arena: mem.Arena
+    mem.arena_init(&arena, buffer[:])
+    packer: AtlasPacker
+    testing.expect(t, Init(&packer, 128, 64, mem.arena_allocator(&arena)))
+    rects, _: = GetRects(&packer, 60)
+    for &rect, i in rects { rect.zw = {f32(8 + i % 2 * 4), f32(8 + i % 3 * 4)} }
+    rects[59].zw = {}                               // an empty one needs no place
+    testing.expect(t, Pack(&packer))
+    for a, i in rects {
+        for b in rects[i + 1:] {
+            testing.expect(t, !overlaps(a, b))
+            if a.zw == b.zw { testing.expect(t, a.y < b.y || (a.y == b.y && a.x < b.x)) }
+        }
+    }
+}
