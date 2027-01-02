@@ -67,3 +67,6 @@ terminal_ui/widgets/captures/*.actual.txt
 # left by the test of the arena server tool when it is killed
 /arena_server_tool_test/
 keep_notes.txt
+# what the phone tools build from a demo (cross_dev android apk): the APK and its build folder, in every library
+**/demo_karl2d/bin/
+**/demo_karl2d/build/
