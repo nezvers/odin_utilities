@@ -2,7 +2,7 @@
 package demo_common
 
 // Pictures of the program in the windows of immediate_ui/widgets/picker/dialogs.odin (`ui.Image`, immediate_ui/image.odin): a question with a preview of the file, an about window with a logo and a
-// welcome screen with a banner. The pictures are made in memory, so the demo needs no file.
+// welcome screen with a banner; then the corners a picture can have. The pictures are made in memory, so the demo needs no file.
 
 import ui ".."
 import ui_picker "../widgets/picker"
@@ -31,6 +31,7 @@ State :: struct {
     about: bool,
     welcome: bool,
     answer: int,
+    corners: bool,          // the page with the corners
 }
 
 state: State
@@ -83,6 +84,25 @@ logo :: proc(x: f32, y: f32) -> [4]u8 {
 draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
+    if state.corners {
+        if ui.UiPanel(c, "corners", {size = {ui.Fit(), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(12), gap = 10}) {
+            picture: ui.Image = state.picture
+            if ui.UiRow(c, {gap = 10}) {
+                for corners in ui.ImageCorners {
+                    if corners == .AUTO { continue }
+                    picture.corners, picture.radius = corners, 24
+                    ui.UiImage(c, picture, {0, 90})
+                }
+            }
+            if ui.UiRow(c, {gap = 10, align = {y = .CENTER}}) {
+                // the face of a person: a square part of the picture
+                for side in ([]f32{96, 48, 24}) { ui.UiImage(c, {texture = state.picture.texture, source = {250, 25, 100, 100}, size = {100, 100}, corners = .ROUND, name = "The sun"}, {side, side}) }
+                ui.UiLabel(c, "as round as possible")
+            }
+        }
+        ui_demo_end(&state.app)
+        return
+    }
     if ui.UiPanel(c, "pictures", {size = {ui.Fixed(420), ui.Fixed(190)}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
         if ui.UiRow(c, {gap = 8}) {
             if ui.UiButton(c, "Replace?") { state.replace = true }
@@ -144,5 +164,15 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.welcome && shown() == {352, 160} }, "the banner is over the headline"),
     kit.Capture("pictures_welcome"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.corners = true
+        return !state.welcome
+    }, "Escape closes the welcome screen"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return shown() == {24, 24} }, "the smallest round picture is the last one"),
+    kit.Capture("pictures_corners"),
     kit.Wait(2),
 }

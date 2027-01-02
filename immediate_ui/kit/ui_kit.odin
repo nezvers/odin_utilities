@@ -233,6 +233,9 @@ PainterInit :: proc(painter: ^ui_default.Painter) {
             }
             kit.DrawTextureRect(ctx, handle, from, kit.Rect(ui_default.PaintRect(painter, destination)), {}, 0, kit.Color(tint))
         },
+        texture_size = proc(painter: ^ui_default.Painter, texture: u32) -> ui.Vec2 {
+            return kit.TextureSize(contextOf(painter), kit.Texture(texture))
+        },
         clip = proc(painter: ^ui_default.Painter, rect: ui.Rect, begin: bool) {
             if begin {
                 kit.ClipBegin(contextOf(painter), kit.Rect(ui_default.PaintRect(painter, rect)))

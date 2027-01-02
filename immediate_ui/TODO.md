@@ -172,6 +172,7 @@ What is left for the phone and for fingers is in `cross_platform_development/TOD
 - [x] The name of a slider ends in "..." before the number at its right end, which was drawn over the last letters (`place = .ASIDE`, `Layout.aside`: the number does not change the width of the slider; 2027-01-02)
 - [x] A size for a skin: `scale = 1.25` in the style file makes the whole ui bigger (`Theme.scale`, multiplied into `PainterScale`; 2027-01-02)
 - [x] Pictures in dialogs: `ui.UiImage` (`image.odin`), a preview in `UiConfirm`, a logo in `UiAboutDialog`, a banner in `UiWelcome` (2027-01-02)
+- [x] Round corners for pictures (`Image.corners`, `default_style/picture.odin`; 2027-01-02)
 - [x] (low) Skins: a font per size (fonts in the style file, a fallback font for other scripts and a title font for the large texts: done 2027-01-02)
 
 ## Boxes as in CSS (`ui_editor` also makes static web page designs)

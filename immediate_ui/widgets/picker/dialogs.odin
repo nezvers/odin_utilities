@@ -28,6 +28,14 @@ CONFIRM_IMAGE_HEIGHT :: 240
 ABOUT_IMAGE :: 72
 WELCOME_IMAGE_HEIGHT :: 160
 
+// A preview and a banner are as round as the controls of the window when the program did not say how round they are. Not a logo: that has a shape of its own.
+@(private)
+imageCornered :: proc(image: ui.Image) -> ui.Image {
+    cornered: ui.Image = image
+    if cornered.corners == .AUTO { cornered.corners = .THEME }
+    return cornered
+}
+
 // The window with a question: a title (the name of the window, the text before "##"), a message and a row of buttons on the right. The index of the button that was clicked, -1 for none; the
 // window closes with a click. `danger`: the index of a button that is drawn as the destructive one (-1 for none). `icon`: a picture beside the message (a warning, a question). `icons`: the
 // pictures on the buttons, in their order (NONE for one without); a shorter list leaves the last buttons without.
@@ -38,7 +46,7 @@ UiConfirm :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, 
         ui.UiTitle(ctx, ui.IdSplitName(name))
         if image.texture != 0 {
             if ui.UiRow(ctx, {gap = 12, size = {ui.Grow(), ui.Fit()}}) {
-                ui.UiImage(ctx, image, {width * CONFIRM_IMAGE_PART, CONFIRM_IMAGE_HEIGHT})
+                ui.UiImage(ctx, imageCornered(image), {width * CONFIRM_IMAGE_PART, CONFIRM_IMAGE_HEIGHT})
                 ui.UiLabel(ctx, message, .WORDS)
             }
         } else if icon != .NONE {
@@ -117,7 +125,7 @@ WelcomeInfo :: struct {
 UiWelcome :: proc(ctx: ^ui.Context, name: string, open: ^bool, info: WelcomeInfo, width: f32 = 460, icons: []ui.Icon = nil) -> (action: int, recent: int) {
     action, recent = -1, -1
     if ui.UiModal(ctx, name, open, {ui.Fixed(width), {}}) {
-        if info.image.texture != 0 { ui.UiImage(ctx, info.image, {width - ctx.style.metrics.padding.x * 2, WELCOME_IMAGE_HEIGHT}) }
+        if info.image.texture != 0 { ui.UiImage(ctx, imageCornered(info.image), {width - ctx.style.metrics.padding.x * 2, WELCOME_IMAGE_HEIGHT}) }
         ui.UiTitle(ctx, info.headline, 1.8)
         if info.tagline != "" { ui.UiLabelDim(ctx, info.tagline, .WORDS) }
         if ui.UiRow(ctx, {gap = 8}) {

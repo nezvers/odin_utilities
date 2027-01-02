@@ -331,6 +331,8 @@ imageOf :: proc(call: ^Call, expression: ^ast.Expr) -> (image: ui.Image, ok: boo
         case "texture": image.texture = 1
         case "name": image.name, _ = evaluate(call.interpreter, pair.value).(string)
         case "size": ok = ok && (LiteralInto(image.size, pair.value) || is_place)
+        case "corners": ok = ok && (LiteralInto(image.corners, pair.value) || is_place)
+        case "radius": ok = ok && (LiteralInto(image.radius, pair.value) || is_place)
         case "source": ok = ok && (LiteralInto(image.source, pair.value) || is_place)
         case: ok = false
         }

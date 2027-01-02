@@ -135,7 +135,7 @@ DrawInfo :: struct {
     press: f32,             // 0..1 the same for the press
     font_size: f32,
     align: TextAlign,
-    cursor: int,            // text field: byte offset of the cursor
+    cursor: int,            // text field: byte offset of the cursor; IMAGE: its ImageCorners (and `actual` the radius)
     scroll: f32,            // text field: how many pixels the text is moved to the left, so that a text longer than the field shows the part with the caret (the style clips to the field)
     anchor: int,            // text field: the other end of the selection (the same as `cursor`: nothing is selected)
     tags: [DRAW_TAGS]Id,    // the tags that were pushed when the widget was declared, the innermost first (UiPushTag); DrawInfoHasTag

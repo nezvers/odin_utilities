@@ -54,8 +54,11 @@ DrawGlyph :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 // A picture of the program (immediate_ui/image.odin). A painter that draws no textures shows where it is.
 DrawImage :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
+    radius: f32 = PictureRadius(&painter.theme, info)
     if painter.draw_texture != nil {
-        painter.draw_texture(painter, info.texture, info.source, info.rect, ui.Color{255, 255, 255, 255})
+        PictureRounded(painter, info.texture, info.source, info.rect, radius)
+    } else if radius > 0 {
+        FillRounded(painter, info.rect, 1, painter.theme.track, radius)
     } else {
         painter.fill_rect(painter, info.rect, painter.theme.track)
     }

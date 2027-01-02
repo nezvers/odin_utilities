@@ -179,6 +179,10 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^rl.Font = nil) {
             if from.z <= 0 || from.w <= 0 { from = {0, 0, f32(picture.width), f32(picture.height)} }
             rl.DrawTexturePro(picture, transmute(rl.Rectangle)from, transmute(rl.Rectangle)ui_default.PaintRect(painter, destination), {}, 0, rl.Color(tint))
         },
+        texture_size = proc(painter: ^ui_default.Painter, texture: u32) -> ui.Vec2 {
+            if texture == 0 || int(texture) > texture_count || textures[texture - 1].id == 0 { return {} }
+            return {f32(textures[texture - 1].width), f32(textures[texture - 1].height)}
+        },
         clip = proc(painter: ^ui_default.Painter, rect: ui.Rect, begin: bool) {
             ui_default.PainterFlush(painter)
             if begin {
