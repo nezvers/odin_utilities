@@ -51,6 +51,9 @@ MatmulOptions :: struct {
     // causal softmax ignores them), `lower_a` says A is zero above the diagonal, so the k loop of a row tile stops at the diagonal.
     skip_upper_c: bool,
     lower_a:      bool,
+    // Every entry of the batch uses the same A (or B): one activation times the weights of each head.
+    share_a: bool,
+    share_b: bool,
 }
 
 // `bias` holds n floats; without `use_bias` it is not read and any buffer of the kernel's read kind will do (pass `a`). `c` must be a buffer of
@@ -59,6 +62,8 @@ MatmulInit :: proc(d: ^Device, mm: ^Matmul, k: MatmulKernel, a, b, bias, c: Buff
     assert(m > 0 && n > 0 && kk > 0)
     batch := max(opts.batch, 1)
     sa, sb, sc := opts.stride_a > 0 ? opts.stride_a : m * kk, opts.stride_b > 0 ? opts.stride_b : kk * n, opts.stride_c > 0 ? opts.stride_c : m * n
+    if opts.share_a { sa = 0 }
+    if opts.share_b { sb = 0 }
     assert(a.size >= u64((batch - 1) * sa + m * kk) * 4 && b.size >= u64((batch - 1) * sb + kk * n) * 4 && c.size >= u64((batch - 1) * sc + m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
     assert(u32(batch) <= d.caps.max_workgroups, "the batch is over the dispatch limit")
     tiles_x, tiles_y := (n + MATMUL_TILE - 1) / MATMUL_TILE, (m + MATMUL_TILE - 1) / MATMUL_TILE
@@ -89,6 +94,8 @@ MatmulAdd :: proc(g: ^Graph, mm: Matmul) -> bool {
 MatmulCpu :: proc(a, b, bias: []f32, c: []f32, m, n, kk: int, use_bias: bool = false, act: Activation = .None, opts: MatmulOptions = {}) {
     batch := max(opts.batch, 1)
     sa, sb, sc := opts.stride_a > 0 ? opts.stride_a : m * kk, opts.stride_b > 0 ? opts.stride_b : kk * n, opts.stride_c > 0 ? opts.stride_c : m * n
+    if opts.share_a { sa = 0 }
+    if opts.share_b { sb = 0 }
     alpha := opts.alpha == 0 ? f64(1) : f64(opts.alpha)
     assert(len(a) >= (batch - 1) * sa + m * kk && len(b) >= (batch - 1) * sb + kk * n && len(c) >= (batch - 1) * sc + m * n)
     for z in 0 ..< batch {

@@ -1131,3 +1131,78 @@ test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_transformer_block_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: TransformerKernel
+    testing.expect(t, TransformerKernelInit(&d, &k))
+    defer TransformerKernelFinit(&k)
+    Case :: struct { heads, dim, ff, tokens: int }
+    for cs in ([]Case{{1, 4, 8, 3}, {2, 16, 48, 17}, {4, 8, 64, 50}, {8, 8, 128, 70}, {3, 20, 100, 33}}) {
+      for causal in ([]bool{false, true}) {
+        model := cs.heads * cs.dim
+        s: u32 = u32(cs.heads * 131 + cs.dim * 7 + cs.ff + cs.tokens) + 88172645
+        next := proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ % 2001) / 1000 - 1 }
+        make_w :: proc(d: ^Device, s: ^u32, next: proc(s: ^u32) -> f32, n: int, scale, offset: f32) -> ([]f32, Buffer) {
+            h := make([]f32, n)
+            for &e in h { e = next(s) * scale + offset }
+            b, _ := BufferInit(d, u64(n) * 4)
+            BufferWriteSlice(d, b, 0, h)
+            return h, b
+        }
+        ws := 1 / math.sqrt(f32(model))
+        host: TransformerHost
+        w: TransformerWeights
+        host.ln1_gamma, w.ln1_gamma = make_w(&d, &s, next, model, 0.2, 1)
+        host.ln1_beta, w.ln1_beta = make_w(&d, &s, next, model, 0.1, 0)
+        host.wq, w.wq = make_w(&d, &s, next, cs.heads * model * cs.dim, ws, 0)
+        host.wk, w.wk = make_w(&d, &s, next, cs.heads * model * cs.dim, ws, 0)
+        host.wv, w.wv = make_w(&d, &s, next, cs.heads * model * cs.dim, ws, 0)
+        host.wo, w.wo = make_w(&d, &s, next, model * model, ws, 0)
+        host.bo, w.bo = make_w(&d, &s, next, model, 0.1, 0)
+        host.ln2_gamma, w.ln2_gamma = make_w(&d, &s, next, model, 0.2, 1)
+        host.ln2_beta, w.ln2_beta = make_w(&d, &s, next, model, 0.1, 0)
+        host.w1, w.w1 = make_w(&d, &s, next, model * cs.ff, ws, 0)
+        host.b1, w.b1 = make_w(&d, &s, next, cs.ff, 0.1, 0)
+        host.w2, w.w2 = make_w(&d, &s, next, cs.ff * model, 1 / math.sqrt(f32(cs.ff)), 0)
+        host.b2, w.b2 = make_w(&d, &s, next, model, 0.1, 0)
+        hx, x := make_w(&d, &s, next, cs.tokens * model, 1, 0.5)
+        y, _ := BufferInit(&d, u64(cs.tokens * model) * 4)
+        want := make([]f32, cs.tokens * model)
+        TransformerCpu(host, hx, want, cs.heads, cs.dim, cs.ff, cs.tokens, causal)
+        tf: Transformer
+        testing.expect(t, TransformerInit(&d, &tf, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.tokens, causal))
+        steps: [TRANSFORMER_STEPS]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, TransformerAdd(&g, tf))
+        ring: Ring
+        slots: [1]Slot
+        bytes := u64(cs.tokens * model) * 4
+        testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
+        _, submitted := RingSubmit(&ring, g, y, bytes)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring, true)
+        testing.expect(t, ready)
+        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:len(want)]
+        worst: f32
+        for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
+        testing.expectf(t, worst <= 1e-3, "%d heads x %d x ff %d x %d tokens causal %v: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, causal, worst)
+        RingRelease(&ring, slot)
+        RingFinit(&ring)
+        TransformerFinit(&tf)
+        for b in ([]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wq, &w.wk, &w.wv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { BufferFinit(b) }
+        for h in ([][]f32{host.ln1_gamma, host.ln1_beta, host.wq, host.wk, host.wv, host.wo, host.bo, host.ln2_gamma, host.ln2_beta, host.w1, host.b1, host.w2, host.b2, hx, want}) { delete(h) }
+      }
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}

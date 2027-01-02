@@ -29,6 +29,8 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `lstm.odin` | an LSTM over a block of samples, built like the GRU (shared weight packing, f32 or f16), with its f64 CPU reference |
 | `normalize.odin` | softmax, layer norm and RMS norm over the rows of a matrix (one workgroup a row, short rows share one), with the f64 reference |
 | `attention.odin` | scaled dot product attention over several heads: Q K^T, softmax, times V in one graph, with its f64 reference |
+| `transformer.odin` | one pre-norm transformer block as a single 14 step graph (projections per head, attention, MLP, residuals), with its f64 reference |
+| `elementwise.odin` | residual add and merge of the heads, the passes between the block's matrix products |
 | `throughput.odin` | the throughput mode: jobs in flight on the ring, jobs a second and latency per job |
 | `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
 | `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |
