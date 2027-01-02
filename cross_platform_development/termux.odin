@@ -269,7 +269,7 @@ test_termux_pieces :: proc(t: ^testing.T) {
     boot: string = TermuxBootScript()
     testing.expect(t, strings.has_prefix(boot, "#!") && strings.contains(boot, "termux-wake-lock") && strings.contains(boot, "sshd"))
     link: Termux_Link = {dir = "d"}
-    testing.expect_value(t, strings.join(TermuxOptions(link, true), " ", context.temp_allocator), "-i d/android/id_ed25519 -o UserKnownHostsFile=d/android/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 -P 8022")
+    testing.expect_value(t, strings.join(TermuxOptions(link, true), " ", context.temp_allocator), "-i d/android/id_ed25519 -o UserKnownHostsFile=d/android/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 -4 -P 8022")
 }
 
 @(test)
