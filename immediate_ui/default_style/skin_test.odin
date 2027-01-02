@@ -2,6 +2,7 @@
 package ui_default
 
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -105,4 +106,82 @@ test_the_font_files_of_a_skin_are_read_from_the_folder_of_the_style :: proc(t: ^
     testing.expect_value(t, read, 1)
     testing.expect(t, len(bytes[.REGULAR]) > 1000, "the file was read")
     testing.expect(t, len(bytes[.STRONG]) == 0 && len(bytes[.MONO]) == 0, "a missing file and an unnamed face have no bytes: the built in font")
+}
+
+@(test)
+test_a_style_holds_its_font_files :: proc(t: ^testing.T) {
+    folder :: "skin_embed_test_folder"
+    defer os.remove_all(folder)
+    file_store: FileStore
+    store: StyleStore = FileStyleStoreMake(&file_store, folder)
+    theme: Theme = THEME_DARK
+    theme.accent = {9, 8, 7, 255}
+    testing.expect(t, store.save(&store, "mine", &theme))
+    // not a real font: the store does not look inside. One file for two faces, a name with spaces and a " = " in it
+    data: [1000]u8
+    for &value, i in data { value = u8(i * 7) }
+    testing.expect(t, os.write_entire_file(folder + "/a = b.ttf", data[:]) == nil)
+    testing.expect(t, os.write_entire_file(folder + "/mono.ttf", data[:10]) == nil)
+    fonts: SkinFonts
+    SkinFontSet(&fonts, .REGULAR, "a = b.ttf")
+    SkinFontSet(&fonts, .STRONG, "a = b.ttf")
+    SkinFontSet(&fonts, .MONO, "mono.ttf")
+    testing.expect(t, store.save_fonts(&store, "mine", &fonts))
+    bytes: SkinFontBytes
+    defer SkinFontBytesFree(&bytes)
+    testing.expect(t, store.load_font_bytes(&store, "mine", &fonts, &bytes), "from the files")
+    testing.expect(t, store.save_font_bytes(&store, "mine", &bytes))
+    os.remove(folder + "/a = b.ttf")
+    os.remove(folder + "/mono.ttf")
+
+    check :: proc(t: ^testing.T, store: ^StyleStore, data: []u8, mono: int, loc := #caller_location) {
+        fonts: SkinFonts
+        bytes: SkinFontBytes
+        defer SkinFontBytesFree(&bytes)
+        testing.expect(t, store.load_font_bytes(store, "mine", &fonts, &bytes), loc = loc)
+        testing.expect(t, string(bytes[.REGULAR]) == string(data) && string(bytes[.STRONG]) == string(data), "the files are gone, the style has them", loc = loc)
+        testing.expect_value(t, len(bytes[.MONO]), mono, loc = loc)
+        testing.expect_value(t, SkinFontFile(&fonts, .REGULAR), "a = b.ttf", loc = loc)
+    }
+    check(t, &store, data[:], 10)
+    // saving the colors keeps them, and so do other fonts as long as a face names the file
+    theme.accent = {1, 2, 3, 255}
+    testing.expect(t, store.save(&store, "mine", &theme))
+    check(t, &store, data[:], 10)
+    SkinFontSet(&fonts, .MONO, "")
+    testing.expect(t, store.save_fonts(&store, "mine", &fonts))
+    check(t, &store, data[:], 0)
+    text, _ := os.read_entire_file(folder + "/mine.style", context.temp_allocator)
+    testing.expect_value(t, strings.count(string(text), "font_data "), 1)
+    colors: Theme
+    applied, _ := ThemeParse(string(text), &colors)
+    testing.expect(t, applied == ThemeFieldCount() && colors.accent == theme.accent)
+    // out again
+    testing.expect(t, store.save_font_bytes(&store, "mine", nil))
+    testing.expect(t, store.load_font_bytes(&store, "mine", &fonts, &bytes))
+    testing.expect(t, bytes[.REGULAR] == nil && SkinFontFile(&fonts, .REGULAR) == "a = b.ttf", "the name stays")
+}
+
+@(test)
+test_damaged_font_data_is_no_font :: proc(t: ^testing.T) {
+    for text in ([]string{
+        "font_regular = a.ttf\nfont_data a.ttf = 3 AQID\n",       // good: 1 2 3
+        "font_regular = a.ttf\r\nfont_data a.ttf = 3 AQID\r\n",
+        "font_regular = a.ttf\nfont_data a.ttf = 6 AQID\n",       // cut off
+        "font_regular = a.ttf\nfont_data a.ttf = 3 AQ!D\n",
+        "font_regular = a.ttf\nfont_data a.ttf = 3\n",
+        "font_regular = a.ttf\nfont_data a.ttf = x AQID\n",
+        "font_regular = a.ttf\nfont_data a.ttf\n",
+        "font_regular = a.ttf\nfont_data = 3 AQID\n",
+        "font_regular = a.ttf\nfont_data b.ttf = 3 AQID\n",
+        "font_regular = a.ttf\nfont_data a.ttf = 0 \n",
+    }) {
+        fonts: SkinFonts
+        bytes: SkinFontBytes
+        defer SkinFontBytesFree(&bytes)
+        testing.expect_value(t, SkinFontsParse(text, &fonts), 1)
+        good: bool = strings.contains(text, "= 3 AQID") && strings.contains(text, "font_data a.ttf")
+        testing.expectf(t, SkinFontsDecode(text, &fonts, &bytes) == (1 if good else 0), "%q", text)
+        testing.expect_value(t, string(bytes[.REGULAR]), "\x01\x02\x03" if good else "")
+    }
 }

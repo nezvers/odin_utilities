@@ -80,6 +80,17 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Capture("skin_fira"),
     kit.Wait(2),
+    // the files go into the text of the style and come back from there, with no file to read: the same picture
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        text: string = ui_default.SkinFontsEncode(&state.fonts, &state.bytes, context.temp_allocator)
+        ui_kit.UseSkinFonts(nil)
+        read: int = ui_default.SkinFontsDecode(text, &state.fonts, &state.bytes)
+        ui_kit.UseSkinFonts(&state.bytes)
+        return read == 2
+    }, "two faces were read from the text of a style"),
+    kit.Wait(4),
+    kit.Capture("skin_fira"),
+    kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         ui_default.SkinFontSet(&state.fonts, .REGULAR, "")
         ui_default.SkinFontSet(&state.fonts, .STRONG, "no such font.ttf")
