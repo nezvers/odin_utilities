@@ -3,6 +3,7 @@ package demo_kit_karl2d
 
 import "core:fmt"
 import "core:strings"
+import "core:testing"
 import "../../karl2d"
 import kit ".."
 
@@ -42,4 +43,14 @@ checkDisplay :: proc(width: int, height: int) -> bool {
     }
     fmt.printfln("[DEMO TEST] display: %s, scale %.2f, window %d x %d", name, karl2d.get_window_scale(), karl2d.get_screen_width(), karl2d.get_screen_height())
     return true
+}
+
+@(test)
+test_an_edge_on_the_center_of_a_pixel_is_moved_off_it :: proc(t: ^testing.T) {
+    testing.expect_value(t, offCenter(10), 10)
+    testing.expect_value(t, offCenter(10.25), 10.25)
+    testing.expect_value(t, offCenter(601.5), 601.46875)
+    testing.expect_value(t, offCenter(10.49), 10.46875)
+    testing.expect_value(t, offCenter(10.51), 10.53125)
+    testing.expect_value(t, offCenter(-3.5), -3.53125)
 }
