@@ -20,6 +20,7 @@ Caps :: struct {
     subgroups:            bool,
     f16:                  bool,
     timestamps:           bool,
+    step_timestamps:      bool, // a timestamp between two dispatches of one pass (`StepTimer`); wgpu-native's own feature
     cooperative_matrix:   bool,
     max_invocations:      u32, // per workgroup
     max_workgroup_size:   [3]u32,
@@ -63,6 +64,7 @@ DeviceInit :: proc(d: ^Device, high_performance: bool = true) -> bool {
     caps.subgroups = bool(wgpu.AdapterHasFeature(d.adapter, .Subgroups) || wgpu.AdapterHasFeature(d.adapter, .Subgroup))
     caps.f16 = bool(wgpu.AdapterHasFeature(d.adapter, .ShaderF16))
     caps.timestamps = bool(wgpu.AdapterHasFeature(d.adapter, .TimestampQuery))
+    caps.step_timestamps = caps.timestamps && bool(wgpu.AdapterHasFeature(d.adapter, .TimestampQueryInsidePasses))
     caps.cooperative_matrix = bool(wgpu.AdapterHasFeature(d.adapter, .CooperativeMatrix))
     caps.max_invocations = limits.maxComputeInvocationsPerWorkgroup
     caps.max_workgroup_size = {limits.maxComputeWorkgroupSizeX, limits.maxComputeWorkgroupSizeY, limits.maxComputeWorkgroupSizeZ}
@@ -73,9 +75,9 @@ DeviceInit :: proc(d: ^Device, high_performance: bool = true) -> bool {
     caps.max_storage_buffers = limits.maxStorageBuffersPerShaderStage
 
     // The adapter's own limits are asked for, so a kernel is not held to the WebGPU defaults (16 KB of workgroup memory, 128 MiB bindings).
-    features: [1]wgpu.FeatureName = {.TimestampQuery}
+    features: [2]wgpu.FeatureName = {.TimestampQuery, .TimestampQueryInsidePasses}
     descriptor := wgpu.DeviceDescriptor{requiredLimits = &limits, uncapturedErrorCallbackInfo = {callback = onError, userdata1 = d}}
-    if caps.timestamps { descriptor.requiredFeatureCount, descriptor.requiredFeatures = 1, raw_data(features[:]) }
+    if caps.timestamps { descriptor.requiredFeatureCount, descriptor.requiredFeatures = caps.step_timestamps ? 2 : 1, raw_data(features[:]) }
     wgpu.AdapterRequestDevice(d.adapter, &descriptor, {mode = .AllowSpontaneos, callback = onDevice, userdata1 = d})
     if d.device == nil { DeviceFinit(d); return false }
     d.queue = wgpu.DeviceGetQueue(d.device)
