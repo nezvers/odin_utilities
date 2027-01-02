@@ -26,7 +26,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `tool/elf_version` | patches the glibc version a program asks of libm (the prebuilt Linux wgpu-native on an older glibc) |
 | `fft.odin` | complex FFT of 2 to 2 048 points, a batch at a time, in workgroup memory, with its weight packing (f32 or f16) and f64 CPU reference |
 | `matmul.odin` | matrix multiply C = act(A * B + bias), row major f32, 64 x 64 tiles, bias and Relu, Gelu or Tanh fused, with its weight packing (f32 or f16) and f64 CPU reference |
-| `gemv.odin` | a few rows (1 to 8) through a layer, bandwidth bound: coalesced weights, k cut over the grid, a second dispatch adds the chunks and applies bias and activation |
+| `gemv.odin` | a few rows (1 to 32) through a layer (f32, half or int8 weights), bandwidth bound: coalesced weights, k cut over the grid, a second dispatch adds the chunks and applies bias and activation |
 | `recurrent.odin` | a GRU over a block of samples, many independent streams at once (one workgroup a stream), with its weight packing (f32 or f16) and f64 CPU reference |
 | `lstm.odin` | an LSTM over a block of samples, built like the GRU (shared weight packing, f32 or f16), with its f64 CPU reference |
 | `normalize.odin` | softmax, layer norm and RMS norm over the rows of a matrix (one workgroup a row, short rows share one), with the f64 reference |
