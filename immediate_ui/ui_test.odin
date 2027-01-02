@@ -5020,6 +5020,45 @@ test_a_long_press_selects_the_word_of_a_text_and_the_release_asks_for_its_menu :
 }
 
 @(test)
+test_the_handles_of_a_selected_word_move_its_ends_under_a_finger :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    buffer: [32]u8
+    length: int = copy(buffer[:], "hello brave world")
+    step :: proc(harness: ^Harness, buffer: []u8, length: ^int, input: Input) {
+        input: Input = input
+        input.touch = true
+        frame(harness, input)
+        _, _ = UiTextField(&harness.ctx, "field", buffer, length)
+        UiEnd(&harness.ctx)
+    }
+    for _ in 0 ..< 3 { step(harness, buffer[:], &length, pointerAt({500, 200})) }
+    rect, _ := UiElementRect(&harness.ctx, UiId(&harness.ctx, "field"))
+    at: Vec2 = {rect.x + 70, rect.y + rect.w / 2}
+    step(harness, buffer[:], &length, pointerAt(at, true, true))
+    for _ in 0 ..< 40 { step(harness, buffer[:], &length, pointerAt(at, true)) }
+    step(harness, buffer[:], &length, pointerAt(at, false, false, true))
+    for _ in 0 ..< 3 { step(harness, buffer[:], &length, pointerAt({500, 200})) }
+    state: ^WidgetState = stateFind(&harness.ctx, UiId(&harness.ctx, "field"))
+    lo, hi: int = min(state.anchor, state.cursor), max(state.anchor, state.cursor)
+    testing.expect_value(t, string(buffer[lo:hi]), "brave")
+    touch: ^TouchGrips = &harness.ctx.grips
+    testing.expect(t, touch.handle_shown[0] && touch.handle_shown[1], "both ends of the selection have a handle")
+    anchor: int = state.anchor
+    // the handle of the cursor end goes right: the selection grows to the end of the text, the other end stays
+    grip: Vec2 = touch.handle_at[1]
+    step(harness, buffer[:], &length, pointerAt(grip, true, true))
+    testing.expect_value(t, touch.grab, 2)
+    for i in 1 ..= 20 { step(harness, buffer[:], &length, pointerAt(grip + {f32(i) * 8, 0}, true)) }
+    step(harness, buffer[:], &length, pointerAt(grip + {160, 0}, false, false, true))
+    testing.expect_value(t, touch.grab, 0)
+    testing.expect_value(t, state.anchor, anchor)
+    testing.expect(t, state.cursor > hi, "the end followed the finger along the text")
+    testing.expect(t, harness.ctx.focus == UiId(&harness.ctx, "field"), "the field kept the focus while the handle was held")
+}
+
+@(test)
 test_a_finger_held_on_a_slider_still_drags_it :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)

@@ -168,5 +168,16 @@ script: []kit.Step = {
     kit.ClickAt(&state.target),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { wanted, _ := ui.UiKeyboardWanted(&state.app.ctx); return wanted }, "a tap on a text field wants the keyboard"),
+    // a long press on a word of the text selects it, and the ends of the selection get a handle each
+    kit.Type("one two three"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.field, 0.3) }, "a word of the text"),
+    kit.MoveAt(&state.target),
+    kit.Wait(2),
+    kit.MouseDownStep(),
+    kit.Wait(40),
+    kit.MouseUpStep(),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { g: ^ui.TouchGrips = &state.app.ctx.grips; return g.handle_shown[0] && g.handle_shown[1] }, "the selected word has a handle at each end"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
 }

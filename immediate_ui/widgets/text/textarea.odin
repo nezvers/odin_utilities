@@ -233,8 +233,12 @@ UiTextArea :: proc(ctx: ^ui.Context, name: string, buffer: []u8, length: ^int, s
         return int(line.start) + within
     }
 
-    // the pointer: a press puts the cursor there, dragging selects, a double click takes a word
-    if interaction.hovered && ctx.input.mouse_pressed {
+    // the pointer: a press puts the cursor there, dragging selects, a double click takes a word; a finger on a handle of the selection moves that end
+    grab, grab_point := ui.TouchHandleBegin(ctx, id, line_height)
+    if grab != 0 {
+        at: int = cursor_at(ctx, text, lines, count, grab_point, view, state.scroll.y, line_height, padding)
+        if grab == 1 { state.anchor = at } else { state.cursor = at }
+    } else if interaction.hovered && ctx.input.mouse_pressed {
         ctx.focus = id
         state.cursor = cursor_at(ctx, text, lines, count, ctx.input.mouse_position, view, state.scroll.y, line_height, padding)
         if .SHIFT not_in ctx.input.modifiers { state.anchor = state.cursor }
@@ -394,5 +398,15 @@ UiTextArea :: proc(ctx: ^ui.Context, name: string, buffer: []u8, length: ^int, s
         ui.ElementClose(ctx)
     }
     ui.ElementClose(ctx)
+    if focused && !disabled && state.anchor != state.cursor {
+        ends: [2]ui.Vec2
+        shown: [2]bool
+        for end, k in ([2]int{state.anchor, state.cursor}) {
+            place, _ := cursor_on_screen(ctx, text, lines, count, end, line_height, padding)
+            ends[k] = {view.x + place.x, view.y + place.y + state.scroll.y + line_height}
+            shown[k] = ends[k].y - line_height >= view.y && ends[k].y <= view.y + view.w && place.x <= view.z
+        }
+        ui.TouchHandlesDraw(ctx, id, ends, shown)
+    }
     return
 }

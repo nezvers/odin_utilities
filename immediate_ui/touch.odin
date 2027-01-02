@@ -16,8 +16,8 @@ import "core:math"
 //   - size: what is tapped (a button, a slider, a row, a menu item, the head of a table) is at least `Settings.touch_height` (44) high, and a scroll bar, the handle of a split and the edges
 //     of a window are wider (`Settings.touch_size` says when). It changes between two touches, never under a finger. A size that the program gives stays, and so does the look of the
 //     parts: the knob of a slider and the mark of a toggle do not grow. A widget asks for its height with `UiControlHeight`, never with `metrics.control_height`.
-// Limits: two fingers at most, a view that zooms with the wheel zooms under a two finger scroll too and one notch size fits all views, no handles at the ends of a selected text (the drag
-// from the selected word extends it), a list row is selected when the finger lands (not when it leaves), the on-screen keyboard is the glue's.
+// Limits: two fingers at most, a view that zooms with the wheel zooms under a two finger scroll too and one notch size fits all views, the handles of a selection (TouchHandlesDraw) are
+// round grips under the two ends in a text field or area, without the magnifier or the small menu over the selection that phones show, a list row is selected when the finger lands (not when it leaves), the on-screen keyboard is the glue's.
 
 // The on-screen keyboard. A text field or area that can be typed into and has the focus sets `keyboard_wanted` (`UiKeyboardWanted`, read after `UiEnd`): the glue shows the system
 // keyboard while it is true and hides it when it turns false. The glue reports the keyboard's height in `Input.keyboard_height`: `UiBegin` makes the ui that much shorter, so the
@@ -65,6 +65,18 @@ Touch :: struct {
     two_mid: Vec2,              // and the middle of them
     two_spread: f32,            // how far the distance has changed and the middle moved since the start (the gesture is decided when one passes the slop)
     two_drift: Vec2,
+}
+
+// The handles of a selection (TouchHandleBegin): kept apart from `Touch`, which a new press starts again
+TouchGrips :: struct {
+    grab: int,                  // a finger holds a handle of a selection: 1 the anchor end, 2 the cursor end
+    grab_id: Id,
+    grab_offset: Vec2,          // from the finger to the middle of the handle it took
+    handle_id: Id,              // the field whose handles were declared in the frame before (`handle_frame`), and where they are
+    handle_frame: u32,
+    handle_at: [2]Vec2,
+    handle_shown: [2]bool,
+    handle_style: BoxStyle,     // the grips are drawn by pointer: the style lives here
 }
 
 // What two fingers do: decided once they have moved more than the slop, by whether the distance or the middle changed more
@@ -289,4 +301,65 @@ touchTwoFingers :: proc(ctx: ^Context) -> bool {
         touch.two, touch.two_mode = false, .UNDECIDED
     }
     return false
+}
+
+TOUCH_HANDLE :: 22              // logical pixels: the drawn grip under an end of a selection
+TOUCH_HANDLE_HIT :: 44          // and the room it takes the finger from (it blocks the pointer for what lies under it)
+
+// Handles at the ends of a selection (a finger only, a field or area that has a selection and the focus): a round grip under each end. A finger that lands on one holds that end and
+// moves it to where the finger is, kept above the finger by the height of the handle so the end stays in sight; the widget calls `TouchHandleBegin` before its own pointer code, moves the
+// end it names, and calls `TouchHandlesDraw` when it declares its element. The press is taken from where the grips were in the frame before.
+// `line_height`: the height of the line of the end, for the point that is given back (the middle of that line under the finger).
+TouchHandleBegin :: proc(ctx: ^Context, id: Id, line_height: f32) -> (grab: int, point: Vec2) {
+    touch: ^TouchGrips = &ctx.grips
+    if !ctx.touch.mode {
+        touch.grab = 0
+        return
+    }
+    if ctx.input.mouse_pressed && touch.handle_id == id && touch.handle_frame + 1 == ctx.frame {
+        for k in 0 ..< 2 {
+            offset: Vec2 = touch.handle_at[k] - ctx.input.mouse_position
+            if touch.handle_shown[k] && abs(offset.x) <= TOUCH_HANDLE_HIT / 2 && abs(offset.y) <= TOUCH_HANDLE_HIT / 2 {
+                touch.grab, touch.grab_id, touch.grab_offset = k + 1, id, offset
+                break
+            }
+        }
+    }
+    if touch.grab != 0 && touch.grab_id == id {
+        if ctx.input.mouse_down {
+            ctx.focus = id            // the press that took the handle cleared the focus in UiBegin
+            return touch.grab, ctx.input.mouse_position + touch.grab_offset - {0, TOUCH_HANDLE / 2 + line_height / 2}
+        }
+        touch.grab = 0
+    }
+    return
+}
+
+// `ends`: for each end of the selection the point under the line it is on (the middle of the end, the bottom of the line); `shown` says which ends are in view.
+TouchHandlesDraw :: proc(ctx: ^Context, id: Id, ends: [2]Vec2, shown: [2]bool) {
+    touch: ^TouchGrips = &ctx.grips
+    if !ctx.touch.mode { return }
+    style: ^BoxStyle = &touch.handle_style
+    style^ = {}
+    style.fill = {role = .ACCENT}
+    style.radius = TOUCH_HANDLE / 2
+    touch.handle_id, touch.handle_frame, touch.handle_shown = id, ctx.frame, shown
+    for k in 0 ..< 2 {
+        at: Vec2 = {ends[k].x, ends[k].y + TOUCH_HANDLE / 2 + 2}
+        touch.handle_at[k] = at
+        if !shown[k] { continue }
+        grip: Id = IdFromString("##handle", id + Id(k))
+        ElementOpen(ctx, {
+            id = grip,
+            layout = {size = {Fixed(TOUCH_HANDLE_HIT), Fixed(TOUCH_HANDLE_HIT)}, align = {x = .CENTER, y = .CENTER}},
+            hit = {.BLOCKER},
+            floating = {attach_to = .ROOT, parent_point = .LEFT_TOP, element_point = .LEFT_TOP, offset = at - {TOUCH_HANDLE_HIT / 2, TOUCH_HANDLE_HIT / 2}, z_index = 460},
+        })
+        ElementOpen(ctx, {
+            layout = {size = {Fixed(TOUCH_HANDLE), Fixed(TOUCH_HANDLE)}},
+            draw = {kind = .PANEL, part = {own = style}},
+        })
+        ElementClose(ctx)
+        ElementClose(ctx)
+    }
 }
