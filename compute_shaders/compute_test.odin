@@ -1335,9 +1335,10 @@ test_device_decode_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
-// A sequence one token at a time through the block with a cache equals the causal block over the whole sequence, row by row.
+// A sequence one token at a time through a stack of blocks with caches equals the causal blocks over the whole sequence one after the other, row by row.
+// With half weights the reference sees the weights rounded to halves.
 @(test)
-test_device_token_block_matches_the_causal_transformer :: proc(t: ^testing.T) {
+test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
     sync.mutex_lock(&gpu_test_lock)
     defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
@@ -1349,52 +1350,81 @@ test_device_token_block_matches_the_causal_transformer :: proc(t: ^testing.T) {
     k: TokenKernel
     testing.expect(t, TokenKernelInit(&d, &k))
     defer TokenKernelFinit(&k)
-    Case :: struct { heads, dim, ff, tokens, capacity: int }
-    for cs in ([]Case{{2, 4, 16, 6, 8}, {4, 16, 64, 20, 32}, {3, 8, 48, 33, 40}}) {
+    Case :: struct { heads, dim, ff, tokens, capacity, layers: int }
+    fill := proc(s: ^u32, n: int, scale, offset: f32) -> []f32 {
+        h := make([]f32, n)
+        for &e in h { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; e = (f32(s^ % 2001) / 1000 - 1) * scale + offset }
+        return h
+    }
+    up := proc(d: ^Device, h: []f32) -> Buffer {
+        b, _ := BufferInit(d, u64(len(h)) * 4)
+        BufferWriteSlice(d, b, 0, h)
+        return b
+    }
+    pack := proc(d: ^Device, plain: []f32, n, kk: int, half: bool) -> Buffer {
+        src := plain
+        if half {
+            packed := make([]f32, n * kk / 2)
+            GemvPackWeights(plain, packed, n, kk)
+            src = packed
+        }
+        b, _ := BufferInit(d, u64(len(src)) * 4)
+        BufferWriteSlice(d, b, 0, src)
+        if half { delete(src) }
+        return b
+    }
+    for cs in ([]Case{{2, 4, 16, 6, 8, 1}, {4, 16, 64, 20, 32, 1}, {3, 8, 48, 33, 40, 1}, {2, 8, 32, 12, 16, 3}, {4, 16, 64, 10, 16, 4}}) {
+      for half in ([]bool{false, true}) {
         model := cs.heads * cs.dim
-        s: u32 = u32(model * 17 + cs.ff + cs.tokens) + 88172645
-        fill := proc(s: ^u32, n: int, scale, offset: f32) -> []f32 {
-            h := make([]f32, n)
-            for &e in h { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; e = (f32(s^ % 2001) / 1000 - 1) * scale + offset }
-            return h
-        }
-        host := TransformerHost{
-            ln1_gamma = fill(&s, model, 0.2, 1), ln1_beta = fill(&s, model, 0.1, 0),
-            wq = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0), wk = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0), wv = fill(&s, cs.heads * model * cs.dim, 0.5 / f32(model) * 4, 0),
-            wo = fill(&s, model * model, 0.5 / f32(model) * 4, 0), bo = fill(&s, model, 0.1, 0),
-            ln2_gamma = fill(&s, model, 0.2, 1), ln2_beta = fill(&s, model, 0.1, 0),
-            w1 = fill(&s, model * cs.ff, 0.5 / f32(model) * 4, 0), b1 = fill(&s, cs.ff, 0.1, 0),
-            w2 = fill(&s, cs.ff * model, 0.5 / f32(cs.ff) * 4, 0), b2 = fill(&s, model, 0.1, 0),
-        }
-        wqkv := make([]f32, model * 3 * model)
-        TokenPackWeights(host.wq, host.wk, host.wv, wqkv, cs.heads, cs.dim)
-        up := proc(d: ^Device, h: []f32) -> Buffer {
-            b, _ := BufferInit(d, u64(len(h)) * 4)
-            BufferWriteSlice(d, b, 0, h)
-            return b
-        }
-        w := TokenWeights{
-            ln1_gamma = up(&d, host.ln1_gamma), ln1_beta = up(&d, host.ln1_beta), wqkv = up(&d, wqkv), wo = up(&d, host.wo), bo = up(&d, host.bo),
-            ln2_gamma = up(&d, host.ln2_gamma), ln2_beta = up(&d, host.ln2_beta), w1 = up(&d, host.w1), b1 = up(&d, host.b1), w2 = up(&d, host.w2), b2 = up(&d, host.b2),
+        s: u32 = u32(model * 17 + cs.ff + cs.tokens + cs.layers) + 88172645
+        hosts := make([]TransformerHost, cs.layers)
+        weights := make([]TokenWeights, cs.layers)
+        for l in 0 ..< cs.layers {
+            hosts[l] = TransformerHost{
+                ln1_gamma = fill(&s, model, 0.2, 1), ln1_beta = fill(&s, model, 0.1, 0),
+                wq = fill(&s, cs.heads * model * cs.dim, 2 / f32(model), 0), wk = fill(&s, cs.heads * model * cs.dim, 2 / f32(model), 0), wv = fill(&s, cs.heads * model * cs.dim, 2 / f32(model), 0),
+                wo = fill(&s, model * model, 2 / f32(model), 0), bo = fill(&s, model, 0.1, 0),
+                ln2_gamma = fill(&s, model, 0.2, 1), ln2_beta = fill(&s, model, 0.1, 0),
+                w1 = fill(&s, model * cs.ff, 2 / f32(model), 0), b1 = fill(&s, cs.ff, 0.1, 0),
+                w2 = fill(&s, cs.ff * model, 2 / f32(cs.ff), 0), b2 = fill(&s, model, 0.1, 0),
+            }
+            h := hosts[l]
+            if half {
+                for m in ([][]f32{h.wq, h.wk, h.wv, h.wo, h.w1, h.w2}) { for &e in m { e = f32(f16(e)) } }
+            }
+            wqkv := make([]f32, model * 3 * model)
+            TokenPackWeights(h.wq, h.wk, h.wv, wqkv, cs.heads, cs.dim)
+            weights[l] = TokenWeights{
+                ln1_gamma = up(&d, h.ln1_gamma), ln1_beta = up(&d, h.ln1_beta), wqkv = pack(&d, wqkv, 3 * model, model, half), wo = pack(&d, h.wo, model, model, half), bo = up(&d, h.bo),
+                ln2_gamma = up(&d, h.ln2_gamma), ln2_beta = up(&d, h.ln2_beta), w1 = pack(&d, h.w1, cs.ff, model, half), b1 = up(&d, h.b1), w2 = pack(&d, h.w2, model, cs.ff, half), b2 = up(&d, h.b2),
+            }
+            delete(wqkv)
         }
         xs := fill(&s, cs.tokens * model, 2, 0.5)
         want := make([]f32, cs.tokens * model)
-        TransformerCpu(host, xs, want, cs.heads, cs.dim, cs.ff, cs.tokens, true)
+        cur := make([]f32, cs.tokens * model)
+        copy(cur, xs)
+        for l in 0 ..< cs.layers {
+            TransformerCpu(hosts[l], cur, want, cs.heads, cs.dim, cs.ff, cs.tokens, true)
+            copy(cur, want)
+        }
         x, _ := BufferInit(&d, u64(model) * 4)
         y, _ := BufferInit(&d, u64(model) * 4)
-        tb: TokenBlock
-        testing.expect(t, TokenInit(&d, &tb, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.capacity))
-        steps: [TOKEN_STEPS]Step
+        blocks := make([]TokenBlock, cs.layers)
+        mids := make([]Buffer, cs.layers - 1)
+        ts: TokenStack
+        testing.expect(t, TokenStackInit(&d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, half))
+        steps := make([]Step, cs.layers * TOKEN_STEPS)
         g: Graph
-        GraphInit(&g, steps[:])
-        testing.expect(t, TokenAdd(&g, tb))
+        GraphInit(&g, steps)
+        testing.expect(t, TokenStackAdd(&g, ts))
         ring: Ring
         slots: [1]Slot
         testing.expect(t, RingInit(&d, &ring, slots[:], u64(model) * 4))
         worst: f32
         for pos in 0 ..< cs.tokens {
             BufferWriteSlice(&d, x, 0, xs[pos * model:(pos + 1) * model])
-            TokenSetPosition(&d, tb, pos)
+            TokenStackSetPosition(&d, ts, pos)
             _, submitted := RingSubmit(&ring, g, y, u64(model) * 4)
             testing.expect(t, submitted)
             slot, ready := RingPoll(&ring, true)
@@ -1403,15 +1433,16 @@ test_device_token_block_matches_the_causal_transformer :: proc(t: ^testing.T) {
             for i in 0 ..< model { worst = max(worst, abs(got[i] - want[pos * model + i])) }
             RingRelease(&ring, slot)
         }
-        testing.expectf(t, worst <= 1e-3, "%d heads x %d, ff %d, %d tokens: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, worst)
+        testing.expectf(t, worst <= 2e-3, "%d heads x %d, ff %d, %d tokens, %d layers, half %v: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, cs.layers, half, worst)
         RingFinit(&ring)
-        TokenFinit(&tb)
+        TokenStackFinit(&ts)
         BufferFinit(&x); BufferFinit(&y)
-        wbufs := [11]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}
-        for b in wbufs { BufferFinit(b) }
-        delete(wqkv); delete(xs); delete(want)
-        hs := [13][]f32{host.ln1_gamma, host.ln1_beta, host.wq, host.wk, host.wv, host.wo, host.bo, host.ln2_gamma, host.ln2_beta, host.w1, host.b1, host.w2, host.b2}
-        for h in hs { delete(h) }
+        for &w in weights {
+            for b in ([]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}) { BufferFinit(b) }
+        }
+        for h in hosts { for m in ([][]f32{h.ln1_gamma, h.ln1_beta, h.wq, h.wk, h.wv, h.wo, h.bo, h.ln2_gamma, h.ln2_beta, h.w1, h.b1, h.w2, h.b2}) { delete(m) } }
+        delete(hosts); delete(weights); delete(blocks); delete(mids); delete(steps); delete(xs); delete(want); delete(cur)
+      }
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)

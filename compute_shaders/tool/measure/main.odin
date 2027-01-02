@@ -792,50 +792,75 @@ measureAttentionDecode :: proc(d: ^compute.Device, timer: ^compute.Timer, timed:
     }
 }
 
-// One token through a block with a key value cache (17 steps, one graph, the position in the middle of the cache): the cost of a generated token
-// per block. GB/s counts the weights, which every token reads once (f32), and the valid half of the cache.
+// One token through a stack of blocks with a key value cache (17 steps a block, one graph, the position in the middle of the cache), f32 and half
+// weights: the cost of a generated token. GB/s counts the weights, which every token reads once, and the valid half of the caches.
 measureToken :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
     k: compute.TokenKernel
     assert(compute.TokenKernelInit(d, &k))
     defer compute.TokenKernelFinit(&k)
-    Case :: struct { name: string, heads, dim, ff, capacity: int }
-    cases := []Case{{"small audio model", 4, 16, 256, 64}, {"d 256", 4, 64, 1024, 512}, {"d 512", 8, 64, 2048, 1024}, {"base size", 12, 64, 3072, 1024}, {"base size", 12, 64, 3072, 4096}}
+    Case :: struct { name: string, heads, dim, ff, capacity, layers: int }
+    cases := []Case{
+        {"small audio model", 4, 16, 256, 64, 1}, {"small audio model", 4, 16, 256, 64, 4}, {"d 256", 4, 64, 1024, 512, 1}, {"d 256", 4, 64, 1024, 512, 6},
+        {"base size", 12, 64, 3072, 1024, 1}, {"base size", 12, 64, 3072, 1024, 4}, {"base size", 12, 64, 3072, 1024, 12},
+    }
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for cs in cases {
+      for half in ([]bool{false, true}) {
         model := cs.heads * cs.dim
         v: u32 = u32(model * 31 + cs.capacity) + 88172645
-        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32) -> compute.Buffer {
+        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32, pack_n := 0, pack_k := 0) -> compute.Buffer {
             host := make([]f32, n)
             defer delete(host)
             for &e in host { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; e = (f32(v^ % 2001) / 1000 - 1) * scale + offset }
+            if pack_n > 0 {
+                packed := make([]f32, n / 2)
+                defer delete(packed)
+                compute.GemvPackWeights(host, packed, pack_n, pack_k)
+                b, _ := compute.BufferInit(d, u64(n / 2) * 4)
+                compute.BufferWriteSlice(d, b, 0, packed)
+                return b
+            }
             b, _ := compute.BufferInit(d, u64(n) * 4)
             compute.BufferWriteSlice(d, b, 0, host)
             return b
         }
-        w := compute.TokenWeights{
-            ln1_gamma = fill(d, &v, model, 0.2, 1), ln1_beta = fill(d, &v, model, 0.1, 0), wqkv = fill(d, &v, model * 3 * model, 2 / f32(model), 0),
-            wo = fill(d, &v, model * model, 2 / f32(model), 0), bo = fill(d, &v, model, 0.1, 0), ln2_gamma = fill(d, &v, model, 0.2, 1), ln2_beta = fill(d, &v, model, 0.1, 0),
-            w1 = fill(d, &v, model * cs.ff, 2 / f32(model), 0), b1 = fill(d, &v, cs.ff, 0.1, 0), w2 = fill(d, &v, cs.ff * model, 2 / f32(cs.ff), 0), b2 = fill(d, &v, model, 0.1, 0),
+        weights := make([]compute.TokenWeights, cs.layers)
+        blocks := make([]compute.TokenBlock, cs.layers)
+        mids := make([]compute.Buffer, cs.layers - 1)
+        steps := make([]compute.Step, cs.layers * compute.TOKEN_STEPS)
+        defer { delete(weights); delete(blocks); delete(mids); delete(steps) }
+        hn :: proc(half: bool, n, kk: int) -> (int, int) { return half ? n : 0, half ? kk : 0 }
+        for &w in weights {
+            a1, a2 := hn(half, 3 * model, model)
+            b1, b2 := hn(half, model, model)
+            c1, c2 := hn(half, cs.ff, model)
+            e1, e2 := hn(half, model, cs.ff)
+            w = compute.TokenWeights{
+                ln1_gamma = fill(d, &v, model, 0.2, 1), ln1_beta = fill(d, &v, model, 0.1, 0), wqkv = fill(d, &v, model * 3 * model, 2 / f32(model), 0, a1, a2),
+                wo = fill(d, &v, model * model, 2 / f32(model), 0, b1, b2), bo = fill(d, &v, model, 0.1, 0), ln2_gamma = fill(d, &v, model, 0.2, 1), ln2_beta = fill(d, &v, model, 0.1, 0),
+                w1 = fill(d, &v, model * cs.ff, 2 / f32(model), 0, c1, c2), b1 = fill(d, &v, cs.ff, 0.1, 0), w2 = fill(d, &v, cs.ff * model, 2 / f32(cs.ff), 0, e1, e2), b2 = fill(d, &v, model, 0.1, 0),
+            }
         }
         x := fill(d, &v, model, 1, 0)
         y, _ := compute.BufferInit(d, u64(model) * 4)
-        tb: compute.TokenBlock
-        assert(compute.TokenInit(d, &tb, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.capacity))
-        compute.TokenSetPosition(d, tb, cs.capacity / 2)
-        steps: [compute.TOKEN_STEPS]compute.Step
+        ts: compute.TokenStack
+        assert(compute.TokenStackInit(d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, half))
+        compute.TokenStackSetPosition(d, ts, cs.capacity / 2)
         g: compute.Graph
-        compute.GraphInit(&g, steps[:])
-        assert(compute.TokenAdd(&g, tb))
+        compute.GraphInit(&g, steps)
+        assert(compute.TokenStackAdd(&g, ts))
         compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
         ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
         ms := timed ? gs.median : ws.median
-        bytes := (f64(4 * model * model + 2 * model * cs.ff) + f64(cs.heads * cs.capacity * cs.dim)) * 4
-        fmt.printfln("[MEASURE] token block %s, %d heads x %d (d %d), ff %d, cache %d: %s %.4f ms = %.0f GB/s, wall %.3f ms (p99 %.3f)", cs.name, cs.heads, cs.dim, model, cs.ff, cs.capacity, timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
-        compute.TokenFinit(&tb)
+        bytes := (f64(4 * model * model + 2 * model * cs.ff) * (half ? 0.5 : 1) + f64(cs.heads * cs.capacity * cs.dim)) * 4 * f64(cs.layers)
+        fmt.printfln("[MEASURE] token stack %s x %d, %d heads x %d (d %d), ff %d, cache %d, %s weights: %s %.4f ms = %.0f GB/s, wall %.3f ms (p99 %.3f)", cs.name, cs.layers, cs.heads, cs.dim, model, cs.ff, cs.capacity, half ? "half" : "f32", timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
+        compute.TokenStackFinit(&ts)
         compute.BufferFinit(&x); compute.BufferFinit(&y)
-        wb := [11]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}
-        for b in wb { compute.BufferFinit(b) }
+        for &w in weights {
+            for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}) { compute.BufferFinit(b) }
+        }
+      }
     }
 }
 
