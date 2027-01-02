@@ -162,7 +162,9 @@ back_button :: proc() {
 draw_texture :: proc(id: scene.AssetId, rect: karl2d.Rect) {
     texture: karl2d.Texture = glue.TextureOf(&demo.system.assets, id)
     size: karl2d.Vec2 = {f32(karl2d.get_texture_width(texture)), f32(karl2d.get_texture_height(texture))}
-    karl2d.draw_texture_fit(texture, {0, 0, size.x, size.y}, rect)
+    // a hair to the right and down: at these scales the middle of some screen pixels is exactly the border of two texels, and every graphics driver takes another one of them
+    NUDGE :: f32(1.0 / 64.0)
+    karl2d.draw_texture_fit(texture, {NUDGE, NUDGE, size.x, size.y}, rect)
     state: scene.AssetState = scene.AssetGetState(&demo.system.assets, id)
     karl2d.draw_text(fmt.tprintf("%s: %v", defs[id].name, state), {rect.x, rect.y + rect.h + 6}, 18, karl2d.LIGHT_GRAY)
 }

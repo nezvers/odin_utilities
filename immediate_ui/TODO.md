@@ -169,6 +169,7 @@ What is left for the phone and for fingers is in `cross_platform_development/TOD
 - [x] (medium) Clip bodies (`clip_body.odin`: notes, peaks, cells inside a clip), arrangement overview strip, `overview.odin` (sections are shown, and marked with Shift + drag when the program gives a buffer; parameter picker and command palette are done: `picker.odin`; range slider, XY pad, wheel, thin scroll bar, step grid and keyboard are done: `widgets_pads.odin`)
 - [x] Skins with fonts: a style names a font file for each face (`default_style/skin.odin`, the editor's Fonts section, the stores, `kit.UseSkinFonts`, `FontsLoad(..., skin)` of both glue packages)
 - [x] The stored pictures of the demos with vector text (`captures/raylib_slug`, `karl2d_slug`) are of today (2027-01-02, each compared with the picture of the ordinary text) and `tool/test -- --captures-only` checks them
+- [ ] A slider whose name is long is as wide as the name alone: the number at its right end is drawn over the last letters ("Chroma delay (vertical)" in the effects demo of openfx). `SliderLayout`: the value lies over the row and asks for no room; its width changes with the number, so a slider must not get wider while it is dragged
 - [ ] (low) What is left of the windows (`dialogs.odin`; icons on the buttons are done): pictures; skins: a font per size, a size scale (fonts in the style file and a fallback font for other scripts: done 2027-01-02)
 
 ## Boxes as in CSS (`ui_editor` also makes static web page designs)

@@ -1428,7 +1428,9 @@ editorPictureDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
     if info.minimum > 0 { scale = f32(int(1) << uint(info.minimum - 1)) }        // 1:1, 2:1, 4:1
     shown: ui.Vec2 = {min(info.actual * scale, info.rect.z), min(info.maximum * scale, info.rect.w)}
     // what a zoom that is bigger than the frame shows: the middle of the picture
-    from: ui.Rect = {(info.actual - shown.x / scale) * 0.5, (info.maximum - shown.y / scale) * 0.5, shown.x / scale, shown.y / scale}
+    // (a hair to the right and down: fitted, the middle of some screen pixels is exactly the border of two pixels of the picture, and every graphics driver takes another one of them)
+    NUDGE :: f32(1.0 / 64.0)
+    from: ui.Rect = {(info.actual - shown.x / scale) * 0.5 + NUDGE, (info.maximum - shown.y / scale) * 0.5 + NUDGE, shown.x / scale, shown.y / scale}
     to: ui.Rect = {info.rect.x + (info.rect.z - shown.x) * 0.5, info.rect.y + (info.rect.w - shown.y) * 0.5, shown.x, shown.y}
     painter.draw_texture(painter, info.texture, from, to, {255, 255, 255, 255})
 }
