@@ -25,6 +25,7 @@ main :: proc() {
     attention := false
     transformer := false
     steps := false
+    compact := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -49,6 +50,7 @@ main :: proc() {
         case "attention": attention, any_case = true, true
         case "transformer": transformer, any_case = true, true
         case "steps": steps, any_case = true, true
+        case "compact": compact, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -56,7 +58,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network || recurrent || norm || attention || transformer || steps) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent || norm || attention || transformer || steps || compact) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -79,6 +81,7 @@ main :: proc() {
     if attention { measureAttention(&d, &timer, timed, runs); measureAttentionDecode(&d, &timer, timed, runs) }
     if transformer { measureTransformer(&d, &timer, timed, runs); measureToken(&d, &timer, timed, runs) }
     if steps { measureSteps(&d, &timer, timed, runs) }
+    if compact { measureCompact(&d, p, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -1173,5 +1176,60 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
         compute.StepTimerFinit(&st)
         compute.TokenFinit(&tb)
         for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { compute.BufferFinit(b) }
+    }
+}
+
+// Stream compaction against the scan it is built on (the same n): the flags as 0 and 1 in the caller's buffer (`binary`) or any nonzero word, at a tenth
+// and a half kept. The difference to the scan is the scatter (and the normalise step).
+measureCompact :: proc(d: ^compute.Device, p: compute.Primitives, timer: ^compute.Timer, timed: bool, runs: int) {
+    ck: compute.CompactKernel
+    assert(compute.CompactKernelInit(d, &ck))
+    defer compute.CompactKernelFinit(&ck)
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for n in ([]int{1 << 16, 1 << 20, 1 << 24}) {
+        flags, _ := compute.BufferInit(d, u64(n) * 4)
+        values, _ := compute.BufferInit(d, u64(n) * 4)
+        out, _ := compute.BufferInit(d, u64(n) * 4)
+        count, _ := compute.BufferInit(d, 16)
+        args, _ := compute.BufferInit(d, 16)
+        ones, _ := compute.BufferInit(d, u64(n) * 4)
+        scanned, _ := compute.BufferInit(d, u64(n) * 4)
+        host := make([]u32, n)
+        vals := make([]u32, n)
+        for &v, i in vals { v = u32(i) }
+        compute.BufferWriteSlice(d, values, 0, vals)
+        steps := make([]compute.Step, compute.COMPACT_STEPS_MAX)
+        for percent in ([]u32{10, 50}) {
+            x: u32 = 2463534242
+            for &v in host {
+                x ~= x << 13; x ~= x >> 17; x ~= x << 5
+                v = (x >> 8) % 100 < percent ? 1 : 0
+            }
+            compute.BufferWriteSlice(d, flags, 0, host)
+            compute.BufferWriteSlice(d, ones, 0, host)
+            for binary in ([]bool{true, false}) {
+                c: compute.Compact
+                assert(compute.CompactInit(d, &c, ck, p, flags, values, out, count, args, n, 256, binary))
+                g: compute.Graph
+                compute.GraphInit(&g, steps)
+                assert(compute.CompactAdd(&g, c))
+                compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+                st := compute.StatsOf(timed ? gpu : wall)
+                fmt.printfln("[MEASURE] compact n %d, %d%% kept, %s flags: %.4f ms, %.0f M elements/s, %d steps", n, percent, binary ? "0/1" : "any", st.median, f64(n) / st.median / 1000, g.count)
+                compute.CompactFinit(&c)
+            }
+        }
+        sc: compute.Scan
+        assert(compute.ScanInit(d, &sc, p, ones, scanned, n))
+        g: compute.Graph
+        compute.GraphInit(&g, steps)
+        assert(compute.ScanAdd(&g, sc))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        st := compute.StatsOf(timed ? gpu : wall)
+        fmt.printfln("[MEASURE] scan alone n %d: %.4f ms, %.0f M elements/s (the control)", n, st.median, f64(n) / st.median / 1000)
+        compute.ScanFinit(&sc)
+        delete(steps); delete(host); delete(vals)
+        for b in ([]^compute.Buffer{&flags, &values, &out, &count, &args, &ones, &scanned}) { compute.BufferFinit(b) }
     }
 }
