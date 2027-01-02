@@ -35,6 +35,7 @@ StepKind :: enum u8 {
     MOUSE_DRAG,
     WHEEL,
     FINGER,
+    FINGER_SECOND,
     MOUSE_DELTA,
     TEXT,
     CHECK,
@@ -95,6 +96,9 @@ Drag :: proc "contextless" (from: Vec2, to: Vec2, frames: u32, button: MouseButt
 LookBy :: proc "contextless" (delta: Vec2) -> Step { return {kind = .MOUSE_DELTA, position = delta} }
 // From here on the script plays a finger and not a mouse: `Input.touch` is set, the left button is the touch (a ui has no hover, scrolls by dragging, long press is a right click)
 Finger :: proc "contextless" (on: bool = true) -> Step { return {kind = .FINGER, click = on} }
+// A second finger for a pinch or a two finger scroll: down at `position` (a later step moves it), lifted by SecondFingerUp. Needs Finger first.
+SecondFinger :: proc "contextless" (position: Vec2) -> Step { return {kind = .FINGER_SECOND, position = position, click = true} }
+SecondFingerUp :: proc "contextless" () -> Step { return {kind = .FINGER_SECOND} }
 Scroll :: proc "contextless" (amount: f32) -> Step { return {kind = .WHEEL, amount = amount} }
 Type :: proc "contextless" (text: string) -> Step { return {kind = .TEXT, text = text} }
 // The close button of the window: ends the script unless the demo has a `closing` that says no
@@ -209,6 +213,8 @@ Player :: struct {
     pad_now: PadButtons,        // a PadTap of this frame
     mouse_position: Vec2,
     finger: bool,               // the script plays a finger (Finger): the input says so
+    second: Vec2,               // and a second one (SecondFinger) while `second_down`
+    second_down: bool,
     release_next: KeySet,       // taps end on the frame after they began
     release_buttons_next: MouseButtons,
     drag_from: Vec2,
@@ -412,6 +418,9 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
             player.wait_left = player.drag_total
         case .FINGER:
             player.finger = step.click
+            if !step.click { player.second_down = false }
+        case .FINGER_SECOND:
+            player.second_down, player.second = step.click, step.position
         case .WHEEL:
             input.mouse_wheel += step.amount
         case .CLOSE:
@@ -461,6 +470,8 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
     input.keys_down = player.held_keys
     input.mouse_down = player.held_buttons
     input.touch = player.finger
+    if player.finger { input.touch_count = 1 + int(player.second_down) }
+    input.touch_second = player.second
     input.mouse_position = player.mouse_position
     input.mouse_delta = player.mouse_position - previous_position + extra_delta
     InputFromHeld(input, previous_keys, previous_buttons)

@@ -437,6 +437,8 @@ Input :: struct {
     keyboard_hide: bool,            // the person closed the on-screen keyboard (Back, the keyboard's own button): the field that wanted it lets go of the focus
     keyboard_height: f32,           // the on-screen keyboard covers this many pixels at the bottom of the window (the glue reads it from the system): the ui lays out above it (touch.odin)
     touch: bool,                    // the pointer is a finger this frame (a touch is down or went up): the ui then has no hover, scrolls by dragging and opens the context menu by a long press (touch.odin)
+    touch_count: int,               // fingers down (the first is the pointer); 2 or more starts a pinch or a two finger scroll (touch.odin)
+    touch_second: Vec2,             // where the second finger is, in the units of `mouse_position`
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)
     modifiers: Modifiers,           // held now

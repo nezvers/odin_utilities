@@ -112,6 +112,8 @@ Context :: struct {
     // who has the pointer and the keyboard
     hover: Id,                      // the interactive element under the pointer (from the layout of the last frame)
     hover_scroll: Id,               // the scrolling container the wheel is for
+    hover_scrolls: [TOUCH_CHAIN]Id, // and the ones around it, inside out: a finger that reaches the end of the first goes on with the next (touch.odin)
+    hover_scroll_count: int,
     hover_kind: StyleKind,          // what the hovered element draws
     touch: Touch,                   // the finger: see touch.odin
     tap_height: f32,                // the least height of what is tapped in this frame, 0 with a mouse (UiControlHeight)
@@ -334,14 +336,20 @@ hoverUpdate :: proc(ctx: ^Context) {
     ctx.hover_info = 0
     ctx.cursor = .ARROW
     ctx.hover_root = 0
-    ctx.hover_scroll = 0
+    ctx.hover_scroll, ctx.hover_scroll_count = 0, 0
     ctx.hover_kind = .NONE
     ctx.pointer_over_ui = false
     point: Vec2 = ctx.input.mouse_position
     i: int = ctx.hit_count - 1
+    covered: bool       // a scroll area covers what is below for the pointer, but a finger still hands its motion on to the scroll areas around it (touch.odin)
     for ; i >= 0; i -= 1 {
         box: ^HitBox = &ctx.hits[i]
         if !RectContains(box.rect, point) || !RectContains(box.clip_rect, point) { continue }
+        if covered {
+            if .SCROLL in box.kinds && ctx.hover_scroll_count < TOUCH_CHAIN { ctx.hover_scrolls[ctx.hover_scroll_count] = box.id; ctx.hover_scroll_count += 1 }
+            if .BLOCKER in box.kinds && .SCROLL not_in box.kinds { break }
+            continue
+        }
         ctx.pointer_over_ui = true
         if .HOVER in box.kinds && ctx.hover_info == 0 { ctx.hover_info = box.id }
         if .INTERACTIVE in box.kinds && ctx.hover == 0 {
@@ -350,12 +358,14 @@ hoverUpdate :: proc(ctx: ^Context) {
             ctx.hover_root = box.root
             ctx.cursor = box.cursor
         }
-        if .SCROLL in box.kinds && ctx.hover_scroll == 0 {
-            ctx.hover_scroll = box.id
+        if .SCROLL in box.kinds {
+            if ctx.hover_scroll == 0 { ctx.hover_scroll = box.id }
+            if ctx.hover_scroll_count < TOUCH_CHAIN { ctx.hover_scrolls[ctx.hover_scroll_count] = box.id; ctx.hover_scroll_count += 1 }
         }
         if .BLOCKER in box.kinds {
             if ctx.hover == 0 { ctx.hover_root = box.root }
-            break           // what is below is covered
+            if .SCROLL not_in box.kinds { break }           // what is below is covered
+            covered = true
         }
     }
 }

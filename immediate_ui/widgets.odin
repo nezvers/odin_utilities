@@ -626,6 +626,10 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
         if interaction.double_clicked {
             state.anchor, state.cursor = textWordAt(string(buffer[:length^]), state.cursor)
         }
+    } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id && TouchSelectWord(ctx, id) {
+        state.anchor, state.cursor = textWordAt(string(buffer[:length^]), state.cursor)      // a long press of a finger selects the word
+    } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id && TouchWordHeld(ctx) {
+        // the finger stays on the word it selected
     } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id {
         // dragging with the button held selects from where it went down. A pointer past the edge of a text that is longer than the field walks the cursor along the text, faster the
         // farther it is (the view follows through the clamp below); inside of the field the cursor is where the pointer is
