@@ -29,7 +29,7 @@ Latency and throughput
 - [ ] (low) A Batcher of jobs with different result sizes (open since the first Batcher).
 
 Primitives
-- [ ] (high) Inclusive scan, f32 and min / max reduce, histogram, stream compaction (filter by a flag, keeps order; it is a scan plus a scatter and the first user of indirect dispatch), keys only sort, a sort of f32 keys (the bit trick), segmented reduce and scan. Each with a CPU reference and a test from 1 to a few million elements.
+- [ ] (high) Inclusive scan, f32 and min / max reduce, histogram, (stream compaction done 2027-01-02: `Compact`, order kept, count and the consumer's dispatch counts left on the GPU, numbers in `docs/DESIGN.md`; open: compaction of values wider than 4 bytes, several value arrays at once, a compaction by a predicate computed in the kernel so no flag array is needed), keys only sort, a sort of f32 keys (the bit trick), segmented reduce and scan. Each with a CPU reference and a test from 1 to a few million elements.
 - [ ] (medium) Faster sort: 8 bit digits (half the passes), subgroup ranking behind `Caps.subgroups`, decoupled look back for the scan (`references/GPUSorting`, `wgpu_sort`); the PC does 1 100 Mkeys/s, OneSweep class sorts several Gkeys/s. Measure on the Steam Deck first: it may lose there.
 
 Buffers and kernels

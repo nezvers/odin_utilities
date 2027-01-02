@@ -223,6 +223,84 @@ test_device_indirect_dispatch_follows_a_count_the_gpu_made :: proc(t: ^testing.T
     }
 }
 
+DOUBLE_WGSL :: `
+@group(0) @binding(0) var<storage, read> count: array<u32>;
+@group(0) @binding(1) var<storage, read> kept: array<u32>;
+@group(0) @binding(2) var<storage, read_write> res: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+    let i = (wid.y * 4096u + wid.x) * 64u + lid.x;
+    if (i < count[0]) { res[i] = kept[i] * 2u; }
+}
+`
+
+@(test)
+test_device_compaction_keeps_the_flagged_values_in_order :: proc(t: ^testing.T) {
+    d: Device
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    ck: CompactKernel
+    testing.expect(t, CompactKernelInit(&d, &ck))
+    defer CompactKernelFinit(&ck)
+    double: Kernel
+    testing.expect(t, KernelInit(&d, &double, DOUBLE_WGSL, "main", {.Read, .Read, .Read_Write}))
+    defer KernelFinit(&double)
+    // Block edges, the second and the third scan level; none, a tenth and all flagged; flags 0 and 1 or any nonzero word.
+    for n in ([]int{1, 2, 511, 513, 100_000, 1 << 20, 1 << 24 + 5}) {
+        for percent in ([]u32{0, 10, 100}) {
+            for binary in ([]bool{false, true}) {
+                flags_host := make([]u32, n)
+                values := make([]u32, n)
+                want := make([]u32, n)
+                defer { delete(flags_host); delete(values); delete(want) }
+                x: u32 = u32(n) * 2654435761 + percent
+                for i in 0 ..< n {
+                    x = x * 1664525 + 1013904223
+                    if (x >> 20) % 100 < percent { flags_host[i] = binary ? 1 : (x | 1) }
+                    values[i] = u32(i) * 3 + 1
+                }
+                kept := CompactCpu(flags_host, values, want)
+                flags, ok1 := BufferInit(&d, u64(n) * 4)
+                vals, ok2 := BufferInit(&d, u64(n) * 4)
+                out, ok3 := BufferInit(&d, u64(n) * 4)
+                count, ok4 := BufferInit(&d, 16)
+                args, ok5 := BufferInit(&d, 16)
+                res, ok6 := BufferInit(&d, u64(n) * 4)
+                testing.expect(t, ok1 && ok2 && ok3 && ok4 && ok5 && ok6)
+                defer { BufferFinit(&flags); BufferFinit(&vals); BufferFinit(&out); BufferFinit(&count); BufferFinit(&args); BufferFinit(&res) }
+                BufferWriteSlice(&d, flags, 0, flags_host)
+                BufferWriteSlice(&d, vals, 0, values)
+                c: Compact
+                testing.expect(t, CompactInit(&d, &c, ck, p, flags, vals, out, count, args, n, 64, binary, 4))
+                defer CompactFinit(&c)
+                use: Step
+                testing.expect(t, StepInitIndirect(&d, &use, double, {count, out, res}, args, 4))
+                defer StepFinit(&use)
+                steps: [COMPACT_STEPS_MAX + 1]Step
+                g: Graph
+                GraphInit(&g, steps[:])
+                testing.expect(t, CompactAdd(&g, c) && GraphAdd(&g, use))
+                got_count: [1]f32
+                if !TestRun(t, &d, g, count, got_count[:]) { continue }
+                testing.expectf(t, transmute(u32)got_count[0] == u32(kept), "n %d, %d%%: count %d, want %d", n, percent, transmute(u32)got_count[0], kept)
+                got := make([]f32, n)
+                defer delete(got)
+                if !TestRun(t, &d, g, res, got) { continue }
+                for j in 0 ..< n {
+                    w := j < kept ? want[j] * 2 : 0
+                    if transmute(u32)got[j] != w {
+                        testing.expectf(t, false, "n %d, %d%%, binary %v: element %d is %d, want %d", n, percent, binary, j, transmute(u32)got[j], w)
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
 @(test)
 test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
     d: Device
