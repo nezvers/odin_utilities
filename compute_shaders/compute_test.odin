@@ -720,6 +720,7 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         {1, 1, 1, false, .None}, {1, 1024, 1024, true, .Relu}, {3, 33, 17, true, .None}, {4, 1000, 300, false, .Tanh},
         {5, 64, 4096, true, .Gelu}, {8, 257, 513, true, .Relu}, {1, 5000, 64, false, .None}, {2, 32, 2048, true, .None},
         {6, 128, 300, true, .Relu}, {7, 100, 33, false, .None}, {8, 4096, 257, true, .Tanh}, {2, 4, 5, true, .None},
+        {9, 100, 70, true, .Relu}, {16, 1024, 300, true, .None}, {17, 260, 129, false, .Tanh}, {24, 64, 1000, true, .Gelu}, {32, 2048, 256, true, .Relu}, {31, 33, 17, true, .None},
     }
     for cs in cases {
       for path in ([]GemvPath{.Scalar, .Wide, .Half}) {
