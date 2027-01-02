@@ -1021,7 +1021,7 @@ isActualPicture :: proc(path: string) -> bool {
 // current frames as the stored pictures instead. `libraries` limits the run to those (the captures tool takes the folder names). The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
 // of `spacetimedb/tool/setup`. On Windows Karl2D draws with D3D11, so a second run draws its demos with GL (`--gl`: the pictures GL draws differently are in
 // `captures/karl2d_gl`, an update writes only those, after the D3D11 run wrote the shared ones); elsewhere GL is Karl2D's own backend and the first run is it. The last runs draw the text from
-// outlines, for the libraries that store pictures of it (`captures/raylib_slug`...): nobody ran them for months, and they were old and hid a fault.
+// outlines, for the libraries that store pictures of it (`captures/raylib_slug`...): no check ran them before, and they were old and hid a fault.
 runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
     passes: [dynamic]CapturePass
     append(&passes, CapturePass{"window captures", {"--karl2d"}, ""})
