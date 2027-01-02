@@ -1060,6 +1060,36 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
         for &b in bufs { compute.BufferFinit(&b) }
     }
 
+    // Does a GEMV with no split of k (one workgroup adds up a whole column: the first step alone holds the result, no second step and no barrier) beat the
+    // two steps of the split? GPU time of the two step graph against the first step alone with k cut into at most 1, 2, 4, 8 chunks.
+    {
+        gk: compute.GemvKernel
+        assert(compute.GemvKernelInit(d, &gk))
+        defer compute.GemvKernelFinit(&gk)
+        Shape :: struct { kk, n: int }
+        for sh in ([]Shape{{64, 192}, {64, 64}, {64, 256}, {256, 64}, {256, 768}, {256, 256}, {256, 1024}, {1024, 256}, {768, 2304}, {768, 768}, {768, 3072}, {3072, 768}}) {
+            x, _ := compute.BufferInit(d, u64(sh.kk) * 4)
+            w, _ := compute.BufferInit(d, u64(sh.kk * sh.n) * 4)
+            y, _ := compute.BufferInit(d, u64(sh.n) * 4)
+            line: [64]byte
+            text := fmt.tprintf("[MEASURE] GEMV k %d n %d:", sh.kk, sh.n)
+            for cap in ([]int{0, 1, 2, 4, 8}) {
+                gv: compute.Gemv
+                assert(compute.GemvInit(d, &gv, gk, x, w, x, y, 1, sh.n, sh.kk, false, .None, .Auto, {}, cap))
+                steps: [2]compute.Step
+                gr: compute.Graph
+                compute.GraphInit(&gr, steps[:])
+                if cap == 0 { assert(compute.GemvAdd(&gr, gv)) } else { assert(compute.GraphAdd(&gr, gv.steps[0])) }
+                compute.MeasureGraph(d, gr, timer, 10, wall, gpu)
+                text = fmt.tprintf("%s %s %.1f us", text, cap == 0 ? "split (two steps)" : fmt.tprintf("<= %d chunks (one step)", cap), compute.StatsOf(gpu).median * 1000)
+                compute.GemvFinit(&gv)
+            }
+            _ = line
+            fmt.println(text)
+            compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&y)
+        }
+    }
+
     if !d.caps.step_timestamps {
         fmt.println("no timestamps between dispatches on this adapter: the token block steps are not timed")
         return
@@ -1067,7 +1097,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
     tk: compute.TokenKernel
     assert(compute.TokenKernelInit(d, &tk))
     defer compute.TokenKernelFinit(&tk)
-    NAMES := [compute.TOKEN_STEPS]string{"layer norm", "qkv partial", "qkv write q, k, v", "attention scores", "attention values", "attention sum", "out partial", "out residual + norm", "mlp1 partial", "mlp1 sum + gelu", "mlp2 partial", "mlp2 sum + residual"}
+    NAMES := [compute.TOKEN_STEPS]string{"layer norm + qkv partial", "qkv write q, k, v", "attention scores", "attention values", "attention sum", "out partial", "out residual + norm", "mlp1 partial", "mlp1 sum + gelu", "mlp2 partial", "mlp2 sum + residual"}
     Case :: struct { name: string, heads, dim, ff, capacity: int }
     for cs in ([]Case{{"small audio model", 4, 16, 256, 64}, {"d 256", 4, 64, 1024, 512}, {"base size", 12, 64, 3072, 1024}}) {
         model := cs.heads * cs.dim
@@ -1106,6 +1136,22 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
             compute.GraphSubmitStepTimed(d, g, &st)
             compute.StepTimerRead(&st, one[:])
             for i in 0 ..< compute.TOKEN_STEPS { each[i][r] = one[i] }
+        }
+        // The most that removing barriers could give: the same graph without some steps (the result is wrong, the time is what a fused version could reach at best).
+        // skip: the qkv scatter, the gelu step, the last sum; and all three.
+        for skip in 0 ..< 5 {
+            stp2: [compute.TOKEN_STEPS]compute.Step
+            g2: compute.Graph
+            compute.GraphInit(&g2, stp2[:])
+            assert(compute.GraphAdd(&g2, tb.qkv_mv.steps[0]))
+            if skip != 1 && skip != 4 { assert(compute.GraphAdd(&g2, tb.reduce_qkv)) }
+            assert(compute.DecodeAttentionAdd(&g2, tb.attention))
+            assert(compute.GraphAdd(&g2, tb.om.steps[0]) && compute.GraphAdd(&g2, tb.reduce_ln) && compute.GraphAdd(&g2, tb.mlp1.steps[0]))
+            if skip != 2 && skip != 4 { assert(compute.GraphAdd(&g2, tb.mlp1.steps[1])) }
+            assert(compute.GraphAdd(&g2, tb.mlp2.steps[0]))
+            if skip != 3 && skip != 4 { assert(compute.GraphAdd(&g2, tb.reduce_out)) }
+            compute.MeasureGraph(d, g2, timer, 10, wall, gpu)
+            fmt.printfln("[MEASURE] token block %s without %s: %d steps, GPU %.1f us (the whole block %.1f)", cs.name, skip == 0 ? "nothing" : skip == 1 ? "the qkv scatter" : skip == 2 ? "the gelu sum" : skip == 3 ? "the last sum" : "all three", g2.count, compute.StatsOf(gpu).median * 1000, total * 1000)
         }
         sum: f64
         for i in 0 ..< compute.TOKEN_STEPS {
