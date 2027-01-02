@@ -27,9 +27,9 @@ test_the_governor_goes_back_up_only_when_the_bigger_frame_fits :: proc(t: ^testi
     for _ in 0 ..< GOVERN_RECOVER - 1 { testing.expect(t, !GovernDecide(&g, 30)) }
     testing.expect(t, GovernDecide(&g, 30))
     testing.expect_value(t, g.step, 1)
-    // a feature that was taken away stays away
-    g = {step = 2, level = 1}
-    for _ in 0 ..< GOVERN_RECOVER + 2 { testing.expect(t, !GovernDecide(&g, 5)) }
+    // a feature that was taken away stays away until its retry period has passed
+    g = {step = 2, level = 1, retry = GOVERN_RETRY, gap = GOVERN_RETRY}
+    for _ in 0 ..< GOVERN_RETRY - 1 { testing.expect(t, !GovernDecide(&g, 5)) }
     testing.expect_value(t, g.step, 2)
 }
 
@@ -43,4 +43,35 @@ test_the_governor_times_a_frame_every_so_often_and_settles_after_a_step :: proc(
     gap: int
     for !GovernFrame(&g) { gap += 1 }
     testing.expect_value(t, gap, GOVERN_SETTLE)
+}
+
+@(test)
+test_a_feature_that_was_taken_comes_back_when_its_trial_frame_fits :: proc(t: ^testing.T) {
+    g: Govern = {step = 3, level = 2, retry = GOVERN_RETRY, gap = GOVERN_RETRY}
+    for _ in 0 ..< GOVERN_RETRY - 1 { testing.expect(t, !GovernDecide(&g, 40) && !g.trial) }
+    testing.expect(t, !GovernDecide(&g, 40))
+    testing.expect(t, g.trial, "the try is asked for")
+    testing.expect_value(t, GovernLevel(&g), 1)          // the occlusion is drawn for the timed frame that comes
+    testing.expect(t, GovernDecide(&g, 60), "a frame under the budget keeps it")
+    testing.expect_value(t, g.level, 1)
+    testing.expect(t, !g.trial)
+    testing.expect_value(t, GovernLevel(&g), 1)
+}
+
+@(test)
+test_a_trial_that_is_too_slow_is_tried_again_twice_as_late :: proc(t: ^testing.T) {
+    g: Govern = {step = 3, level = 1, retry = 1, gap = GOVERN_RETRY}
+    testing.expect(t, !GovernDecide(&g, 40))
+    testing.expect(t, g.trial)
+    testing.expect(t, !GovernDecide(&g, 300), "over the budget: nothing changes")
+    testing.expect_value(t, g.level, 1)
+    testing.expect_value(t, GovernLevel(&g), 1)
+    testing.expect_value(t, g.retry, 2 * GOVERN_RETRY)
+    // the gap is capped
+    for _ in 0 ..< 10 {
+        g.retry, g.trial = 1, false
+        GovernDecide(&g, 40)
+        GovernDecide(&g, 300)
+    }
+    testing.expect_value(t, g.gap, GOVERN_RETRY_MAX)
 }

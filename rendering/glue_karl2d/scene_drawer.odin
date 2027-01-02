@@ -637,8 +637,9 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, view_width, view_height:
     govern_start: time.Tick
     if r.govern {
         scale = min(scale, GovernScale(&r.gov))
-        if r.gov.level >= 1 { frame.msaa = false }
-        if r.gov.level >= 2 { frame.ao = false }
+        level: int = GovernLevel(&r.gov)
+        if level >= 1 { frame.msaa = false }
+        if level >= 2 { frame.ao = false }
         if GovernFrame(&r.gov) {
             // exact waits (`GpuWaitFor`): a tile based GPU defers a target's work until something reads it
             GpuWaitFor(&r.probe, &r.target)
